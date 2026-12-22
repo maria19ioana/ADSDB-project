@@ -8,6 +8,8 @@
 __pycache__/
 *.pyc
 
+logs/
+
 # Local data and databases
 hf_downloads/
 exploitation_chroma/

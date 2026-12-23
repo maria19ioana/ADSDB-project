@@ -1,114 +1,228 @@
-"""Ingest candidate CUB-200 images and texts into the Landing Zone."""
+"""Ingest original CUB-200 image and text assets into Temporal Landing."""
 
 import hashlib
 import json
 import logging
+import mimetypes
+import random
 import re
 import zipfile
-
 from collections import Counter
-from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from botocore.exceptions import ClientError
 from huggingface_hub import hf_hub_download
-
 from minio_client import get_minio_client
 
 
-# Locate the project root independently of the working directory.
+# Locate the project root and configuration files.
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
-# Load the dataset configuration.
 CONFIG_FILE = PROJECT_DIR / "dataset_config.json"
+DOWNLOAD_DIR = PROJECT_DIR / "hf_downloads"
+LOG_DIR = PROJECT_DIR / "logs"
 
-# Landing Zone storage configuration.
 BUCKET = "landingzone"
 DESTINATION = "temporal_landing"
 
-# Local directory used to cache the downloaded archives.
-DOWNLOAD_DIR = PROJECT_DIR / "hf_downloads"
-
-# Directory used to store ingestion logs.
-LOG_DIR = PROJECT_DIR / "logs" / "landing_zone"
-
-# Supported file extensions for each data format.
-SUPPORTED_EXTENSIONS = {
-    "images": {
-        ".jpg", ".jpeg", ".png", ".webp",
-        ".bmp", ".tif", ".tiff", ".heic", ".heif"
-    },
-    "text": {".txt"}
-}
-
-logger = logging.getLogger(__name__)
+LOGGER = logging.getLogger(__name__)
 
 
 def load_config():
-    """Read the dataset configuration from the JSON file."""
+    """Read and validate the ingestion settings."""
 
-    with open(CONFIG_FILE, "r", encoding="utf-8") as file:
+    with CONFIG_FILE.open(encoding="utf-8") as file:
         config = json.load(file)
 
-    # Check that the selected species range is valid.
-    start = config["species_start"]
-    end = config["species_end"]
+    # Keep only the settings relevant to ingestion.
+    # Train/validation/test ratios are used later.
+    fields = (
+        "dataset_version",
+        "hf_repo",
+        "hf_revision",
+        "species_start",
+        "species_end",
+        "images_per_species",
+        "random_seed"
+    )
 
-    if not 1 <= start <= end <= 200:
+    config = {field: config[field] for field in fields}
+
+    # Make sure the numerical parameters are integers.
+    for field in (
+        "species_start",
+        "species_end",
+        "images_per_species",
+        "random_seed"
+    ):
+        if type(config[field]) is not int:
+            raise ValueError(f"{field} must be an integer")
+
+    # Validate the selected range of CUB-200 species.
+    if not 1 <= config["species_start"] <= config["species_end"] <= 200:
         raise ValueError("Invalid CUB-200 species range")
 
-    # Require a fixed dataset revision for reproducibility.
-    if not re.fullmatch(r"[a-fA-F0-9]{40}", config["hf_revision"]):
-        raise ValueError("A valid dataset commit hash is required")
+    if config["images_per_species"] < 1:
+        raise ValueError("images_per_species must be positive")
+
+    # Ensure that the version can safely be used in an object key.
+    if not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_-]*",
+        config["dataset_version"]
+    ):
+        raise ValueError("Invalid dataset_version")
+
+    # Require a full commit hash instead of a changing branch name.
+    if not re.fullmatch(r"[0-9a-f]{40}", config["hf_revision"]):
+        raise ValueError("hf_revision must be a full Git commit hash")
 
     return config
 
 
-def setup_logging():
-    """Record ingestion messages in the console and a log file."""
+def download_archive(config, filename):
+    """Download a fixed version of an archive."""
 
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    LOGGER.info("Downloading or reusing %s", filename)
 
-    # Give every execution a separate log file.
-    timestamp = datetime.now(timezone.utc).strftime(
-        "%Y%m%dT%H%M%S%fZ"
-    )
-
-    log_file = LOG_DIR / f"ingest_huggingface_{timestamp}.log"
-
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s | %(levelname)s | %(message)s",
-        handlers=[
-            logging.FileHandler(log_file, encoding="utf-8"),
-            logging.StreamHandler()
-        ]
+    # Download the exact dataset revision specified in the configuration.
+    # Already downloaded archives can be reused.
+    return hf_hub_download(
+        repo_id=config["hf_repo"],
+        repo_type="dataset",
+        revision=config["hf_revision"],
+        filename=filename,
+        local_dir=str(DOWNLOAD_DIR / config["hf_revision"])
     )
 
 
-def get_species_folder(zip_path, selected_species):
-    """Find the selected species folder inside an archive path."""
+def index_archive(archive, extensions, config):
+    """Index source files by species and original filename stem."""
 
-    # ZIP and MinIO paths use forward slashes.
-    parts = PurePosixPath(zip_path).parts
+    index = {}
 
-    for index, part in enumerate(parts):
+    for member in archive.infolist():
 
-        # Species folders start with a three-digit identifier.
-        match = re.fullmatch(r"(\d{3})\.(.+)", part)
+        # Ignore directories inside the ZIP archive.
+        if member.is_dir():
+            continue
 
-        if match:
-            species_id = int(match.group(1))
+        # ZIP paths use forward slashes even on Windows.
+        path = PurePosixPath(member.filename)
 
-            # Check whether this species belongs to our selection.
-            if species_id in selected_species:
-                return index, species_id
+        # Ignore system files and unsupported extensions.
+        if "__MACOSX" in path.parts:
+            continue
 
-    return None
+        if path.suffix.lower() not in extensions:
+            continue
+
+        # Locate the species folder in the original path.
+        for folder in path.parts[:-1]:
+
+            match = re.fullmatch(r"(\d{3})\..+", folder)
+
+            if match is None:
+                continue
+
+            number = int(match.group(1))
+
+            # Keep only the species specified in dataset_config.json.
+            if config["species_start"] <= number <= config["species_end"]:
+
+                # Use the species and filename without its extension.
+                # This identifier is shared by the image and text file.
+                pair_id = (folder, path.stem)
+
+                # Reject ambiguous identifiers instead of overwriting them.
+                if pair_id in index:
+                    raise ValueError(
+                        f"Duplicate source identifier: {pair_id}"
+                    )
+
+                index[pair_id] = member
+
+            break
+
+    return index
 
 
-def get_existing_object(s3, key):
-    """Return object information if the file already exists."""
+def select_pairs(images, texts, config):
+    """Select matched source assets for each species."""
+
+    # Identify the assets present in both archives.
+    matched = images.keys() & texts.keys()
+
+    LOGGER.info(
+        "Matched IDs: %d; image-only: %d; text-only: %d",
+        len(matched),
+        len(images.keys() - texts.keys()),
+        len(texts.keys() - images.keys())
+    )
+
+    # Use a fixed random seed for reproducibility.
+    rng = random.Random(config["random_seed"])
+
+    selected = []
+
+    for number in range(
+        config["species_start"],
+        config["species_end"] + 1
+    ):
+
+        # Sort the candidates before sampling.
+        # This prevents ZIP file ordering from affecting the selection.
+        candidates = sorted(
+            pair_id for pair_id in matched
+            if int(pair_id[0][:3]) == number
+        )
+
+        # A species number should identify only one species folder.
+        if len({pair_id[0] for pair_id in candidates}) > 1:
+            raise ValueError(
+                f"Conflicting species names for {number:03d}"
+            )
+
+        count = config["images_per_species"]
+
+        # Stop rather than silently produce an unbalanced dataset.
+        if len(candidates) < count:
+            raise ValueError(
+                f"Species {number:03d}: only "
+                f"{len(candidates)} matched IDs; need {count}"
+            )
+
+        # Randomly select the required number without replacement.
+        chosen = sorted(rng.sample(candidates, count))
+
+        selected.extend(chosen)
+
+        LOGGER.info(
+            "%s: selected %d of %d matched IDs",
+            chosen[0][0],
+            count,
+            len(candidates)
+        )
+
+    return selected
+
+
+def object_key(modality, pair_id, member, config):
+    """Create the destination object key."""
+
+    species, _ = pair_id
+
+    # Preserve the original filename.
+    filename = PurePosixPath(member.filename).name
+
+    # Include the dataset version to distinguish future datasets.
+    return (
+        f"{DESTINATION}/{modality}/{species}/"
+        f"{config['dataset_version']}/{filename}"
+    )
+
+
+def head_if_exists(s3, key):
+    """Return object information if the object already exists."""
 
     try:
         return s3.head_object(
@@ -118,285 +232,274 @@ def get_existing_object(s3, key):
 
     except ClientError as error:
 
-        code = error.response["Error"]["Code"]
-
-        # A missing object can be uploaded safely.
-        if code in ("404", "NoSuchKey", "NotFound"):
+        # Return None only when the object does not exist.
+        if error.response["Error"]["Code"] in (
+            "404", "NoSuchKey", "NotFound"
+        ):
             return None
 
         # Do not hide connection or permission errors.
         raise
 
 
-def upload_asset(s3, key, data, metadata):
-    """Upload a new asset or skip an identical existing asset."""
+def save_selection_manifest(
+    s3, selected, images, texts, config
+):
+    """Record the exact selection and prevent version conflicts."""
 
-    # Check whether the object is already in Temporal Landing.
-    existing = get_existing_object(s3, key)
+    records = []
+
+    for pair_id in selected:
+
+        species, stem = pair_id
+
+        # Record the original source paths and destination keys.
+        records.append({
+            "pair_id": f"{species}/{stem}",
+            "species": species,
+            "image_archive": "images.zip",
+            "image_member": images[pair_id].filename,
+            "image_key": object_key(
+                "images", pair_id, images[pair_id], config
+            ),
+            "text_archive": "text.zip",
+            "text_member": texts[pair_id].filename,
+            "text_key": object_key(
+                "text", pair_id, texts[pair_id], config
+            )
+        })
+
+    # Store both the configuration and the selected assets.
+    manifest = {
+        "configuration": config,
+        "selected_count": len(records),
+        "records": records
+    }
+
+    raw = json.dumps(
+        manifest,
+        indent=2,
+        sort_keys=True
+    ).encode("utf-8")
+
+    # Store the manifest outside Temporal Landing so it is preserved.
+    key = (
+        f"manifests/huggingface_cub200/"
+        f"{config['dataset_version']}/selection.json"
+    )
+
+    # Check whether this dataset version has already been defined.
+    if head_if_exists(s3, key) is not None:
+
+        body = s3.get_object(
+            Bucket=BUCKET,
+            Key=key
+        )["Body"]
+
+        try:
+            previous = json.loads(body.read())
+        finally:
+            body.close()
+
+        # A dataset version must not silently change its contents.
+        if previous != manifest:
+            raise ValueError(
+                "Selection changed. Use a new dataset_version "
+                "instead of overwriting it."
+            )
+
+        LOGGER.info("Reusing selection manifest: %s", key)
+
+    else:
+
+        s3.put_object(
+            Bucket=BUCKET,
+            Key=key,
+            Body=raw,
+            ContentType="application/json"
+        )
+
+        LOGGER.info("Created selection manifest: %s", key)
+
+
+def upload_asset(
+    s3, archive, member, modality, pair_id, config
+):
+    """Upload original data without overwriting existing objects."""
+
+    key = object_key(
+        modality, pair_id, member, config
+    )
+
+    # Read one file at a time directly from the ZIP archive.
+    # Do not extract the entire dataset to the local disk.
+    raw = archive.read(member)
+
+    # Store provenance information alongside each object.
+    metadata = {
+        "pair-id": "/".join(pair_id),
+        "dataset-version": config["dataset_version"],
+        "source-repo": config["hf_repo"],
+        "source-revision": config["hf_revision"],
+        "source-archive": (
+            "images.zip" if modality == "images" else "text.zip"
+        ),
+        "source-member": member.filename,
+
+        # Fingerprint of the original file contents.
+        "sha256": hashlib.sha256(raw).hexdigest()
+    }
+
+    # Check whether the file already exists in Temporal Landing.
+    existing = head_if_exists(s3, key)
 
     if existing is not None:
 
-        existing_metadata = existing.get("Metadata", {})
+        # Check its size and previously recorded source metadata.
+        # Stop if an object conflicts with the expected asset.
+        if existing["ContentLength"] != len(raw) or any(
+            existing.get("Metadata", {}).get(k) != v
+            for k, v in metadata.items()
+        ):
+            raise ValueError(
+                f"Existing object conflicts with source: {key}"
+            )
 
-        # Verify that the existing object has the expected size
-        # and the same recorded provenance and content hash.
-        same_size = existing["ContentLength"] == len(data)
+        return "skipped"
 
-        same_metadata = all(
-            existing_metadata.get(name) == value
-            for name, value in metadata.items()
-        )
-
-        if same_size and same_metadata:
-
-            logger.info("ALREADY EXISTS: %s", key)
-
-            return "skipped"
-
-        # Do not silently overwrite a different or unverified asset.
-        raise RuntimeError(
-            f"Existing object does not match the source: {key}"
-        )
-
-    # Store the original data without modifying its contents.
+    # Upload the original file without formatting or cleaning it.
     s3.put_object(
         Bucket=BUCKET,
         Key=key,
-        Body=data,
+        Body=raw,
+        ContentType=(
+            mimetypes.guess_type(key)[0]
+            or "application/octet-stream"
+        ),
         Metadata=metadata
     )
-
-    # Verify that the uploaded object has the expected size.
-    result = s3.head_object(
-        Bucket=BUCKET,
-        Key=key
-    )
-
-    if result["ContentLength"] != len(data):
-        raise RuntimeError(f"Upload size mismatch: {key}")
-
-    logger.info("UPLOADED: %s", key)
 
     return "uploaded"
 
 
-def process_archive(
-    s3,
-    config,
-    archive_name,
-    destination_folder,
-    selected_species
-):
-    """Ingest all candidate assets for the selected species."""
+def main():
 
-    logger.info("Downloading archive: %s", archive_name)
+    # Create a folder for the execution logs.
+    LOG_DIR.mkdir(exist_ok=True)
 
-    # Download a fixed version of the dataset.
-    archive_path = hf_hub_download(
-        repo_id=config["hf_repo"],
-        repo_type="dataset",
-        filename=archive_name,
-        revision=config["hf_revision"],
-        local_dir=str(DOWNLOAD_DIR)
+    # Display logs in the terminal and save them to a file.
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(message)s",
+        handlers=[
+            logging.StreamHandler(),
+            logging.FileHandler(
+                LOG_DIR / "ingest_huggingface.log",
+                encoding="utf-8"
+            )
+        ]
     )
 
-    logger.info("Archive available at: %s", archive_path)
-
-    # Store ingestion outcomes and species coverage.
-    counts = Counter()
-    species_file_count = Counter()
-
-    # Detect repeated destination keys within the archive.
-    seen_keys = set()
-
-    with zipfile.ZipFile(archive_path, "r") as archive:
-
-        for member in archive.infolist():
-
-            # Ignore folder entries.
-            if member.is_dir():
-                continue
-
-            parts = PurePosixPath(member.filename).parts
-
-            # Ignore unsafe or invalid archive paths.
-            if ".." in parts:
-                logger.warning(
-                    "Invalid archive path: %s",
-                    member.filename
-                )
-                continue
-
-            # Ignore files that do not belong to selected species.
-            species_info = get_species_folder(
-                member.filename,
-                selected_species
-            )
-
-            if species_info is None:
-                continue
-
-            species_index, species_id = species_info
-
-            # Check the file extension for the current modality.
-            extension = PurePosixPath(
-                member.filename
-            ).suffix.lower()
-
-            if extension not in SUPPORTED_EXTENSIONS[destination_folder]:
-                counts["unsupported"] += 1
-                continue
-
-            # Preserve the species folder and original filename.
-            relative_path = "/".join(parts[species_index:])
-
-            object_key = (
-                f"{DESTINATION}/"
-                f"{destination_folder}/"
-                f"{relative_path}"
-            )
-
-            # Prevent different archive entries from using
-            # the same destination key.
-            if object_key in seen_keys:
-                raise RuntimeError(
-                    f"Duplicate archive object key: {object_key}"
-                )
-
-            seen_keys.add(object_key)
-
-            # Read one file at a time without extracting the archive.
-            data = archive.read(member)
-
-            # Record provenance and the original content hash.
-            metadata = {
-                "source-repo": config["hf_repo"],
-                "source-revision": config["hf_revision"],
-                "source-archive": archive_name,
-                "source-path": member.filename,
-                "sha256": hashlib.sha256(data).hexdigest()
-            }
-
-            # Upload the asset or skip it if it already exists.
-            status = upload_asset(
-                s3,
-                object_key,
-                data,
-                metadata
-            )
-
-            counts[status] += 1
-
-            # Count both newly uploaded and existing assets.
-            species_file_count[species_id] += 1
-
-    # Report ingestion results for this modality.
-    logger.info("Archive completed: %s", archive_name)
-    logger.info("Uploaded files: %s", counts["uploaded"])
-    logger.info("Already existing: %s", counts["skipped"])
-    logger.info("Unsupported files: %s", counts["unsupported"])
-    logger.info("Species found: %s", len(species_file_count))
-
-    # Record the available candidate files for each species.
-    for species_id in sorted(selected_species):
-
-        logger.info(
-            "Species %03d: %s candidate files",
-            species_id,
-            species_file_count[species_id]
-        )
-
-    return species_file_count
-
-
-def main():
-    """Execute ingestion for the image and text archives."""
-
-    setup_logging()
-
-    logger.info("Starting Hugging Face ingestion")
-
+    # Load the dataset configuration.
     config = load_config()
 
-    # Obtain the species identifiers from the configuration.
-    selected_species = set(
-        range(
-            config["species_start"],
-            config["species_end"] + 1
-        )
-    )
-
-    logger.info("Dataset source: %s", config["hf_repo"])
-    logger.info("Source revision: %s", config["hf_revision"])
-    logger.info("Selected species: %s", len(selected_species))
-
-    # Connect to MinIO using the common connection function.
+    # Reuse the common MinIO connection.
     s3 = get_minio_client()
 
-    # Verify that the Landing Zone bucket is accessible.
+    # Verify access before downloading the dataset.
     s3.head_bucket(Bucket=BUCKET)
 
-    logger.info("Connected to MinIO successfully")
+    LOGGER.info(
+        "Connected to MinIO; dataset version: %s",
+        config["dataset_version"]
+    )
 
-    try:
+    # Download the two original source archives.
+    image_zip = download_archive(config, "images.zip")
+    text_zip = download_archive(config, "text.zip")
 
-        # Ingest all available candidate images.
-        image_counts = process_archive(
-            s3,
-            config,
-            "images.zip",
-            "images",
-            selected_species
+    counts = Counter()
+
+    with zipfile.ZipFile(image_zip) as image_archive, \
+            zipfile.ZipFile(text_zip) as text_archive:
+
+        # Build an index of the available image and text identifiers.
+        images = index_archive(
+            image_archive,
+            {".jpg", ".jpeg", ".png"},
+            config
         )
 
-        # Ingest all available candidate text files.
-        text_counts = process_archive(
-            s3,
-            config,
-            "text.zip",
-            "text",
-            selected_species
+        texts = index_archive(
+            text_archive,
+            {".txt"},
+            config
         )
 
-        # Identify missing species separately for each modality.
-        missing_images = selected_species - set(image_counts)
-        missing_text = selected_species - set(text_counts)
-
-        if missing_images or missing_text:
-
-            logger.error(
-                "Species missing images: %s",
-                sorted(missing_images)
-            )
-
-            logger.error(
-                "Species missing text: %s",
-                sorted(missing_text)
-            )
-
-            raise RuntimeError("Incomplete species coverage")
-
-        # Report the total number of candidate assets.
-        logger.info(
-            "Total candidate images: %s",
-            sum(image_counts.values())
+        # Select matching source assets for every requested species.
+        selected = select_pairs(
+            images, texts, config
         )
 
-        logger.info(
-            "Total candidate text files: %s",
-            sum(text_counts.values())
+        # Record the exact selection before uploading any assets.
+        save_selection_manifest(
+            s3, selected, images, texts, config
         )
 
-        logger.info("All selected species found in both archives")
+        # Upload the corresponding image and text for each identifier.
+        for position, pair_id in enumerate(selected, 1):
 
-        logger.info("Hugging Face ingestion completed successfully")
+            for archive, index, modality in (
+                (image_archive, images, "images"),
+                (text_archive, texts, "text")
+            ):
 
-    except Exception:
+                status = upload_asset(
+                    s3,
+                    archive,
+                    index[pair_id],
+                    modality,
+                    pair_id,
+                    config
+                )
 
-        # Record unexpected errors and stop the pipeline.
-        logger.exception("Hugging Face ingestion failed")
-        raise
+                counts[(modality, status)] += 1
+
+            # Report progress every 100 matched identifiers.
+            if position % 100 == 0 or position == len(selected):
+                LOGGER.info(
+                    "Processed %d/%d matched IDs",
+                    position,
+                    len(selected)
+                )
+
+    # Print the final ingestion summary.
+    LOGGER.info(
+        "Image files uploaded: %d; skipped: %d",
+        counts[("images", "uploaded")],
+        counts[("images", "skipped")]
+    )
+
+    LOGGER.info(
+        "Text files uploaded: %d; skipped: %d",
+        counts[("text", "uploaded")],
+        counts[("text", "skipped")]
+    )
+
+    LOGGER.info(
+        "Ingestion completed: %d matched IDs",
+        len(selected)
+    )
 
 
 if __name__ == "__main__":
-    main()
+
+    try:
+        main()
+
+    except Exception:
+
+        # Record unexpected errors and stop the script.
+        LOGGER.exception("Ingestion failed")
+
+        raise SystemExit(1)

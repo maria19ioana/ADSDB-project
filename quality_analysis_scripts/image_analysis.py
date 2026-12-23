@@ -1,115 +1,169 @@
-"""Analyze image quality from the Trusted Zone CSV results"""
+"""Image-specific quality profiles and implications for fine-tuning."""
 
-from pathlib import Path
-
-import matplotlib
-matplotlib.use("Agg")
-
-import matplotlib.pyplot as plt
 import pandas as pd
 
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-if (SCRIPT_DIR / "quality_reports").is_dir():
-    PROJECT_DIR = SCRIPT_DIR
-else:
-    PROJECT_DIR = SCRIPT_DIR.parent
-
-# Read existing Trusted Zone CSVs and save plots in the same report folder
-REPORT_DIR = PROJECT_DIR / "quality_reports"
-PLOT_DIR = REPORT_DIR / "plots"
-PLOT_DIR.mkdir(parents=True, exist_ok=True)
+from quality_analysis_scripts.quality_common import (
+    get_context,
+    read_quality,
+    flag_count,
+    quality_summary,
+    profile_quality,
+    markdown_table,
+    exclusion_table
+)
 
 
-def numeric_column(df, column):
-    """Read a numeric CSV column, treating invalid values as missing"""
-    return pd.to_numeric(df[column], errors="coerce")
+# Define the numerical image quality metrics.
+METRICS = {
+    "width": "Width (pixels)",
+    "height": "Height (pixels)",
+    "aspect_ratio": "Aspect ratio",
+    "size_bytes": "File size (bytes)",
+    "mean_brightness": "Mean brightness (0–255)",
+    "contrast_std": "Contrast standard deviation"
+}
 
 
-def boolean_column(df, column):
-    """Read True/False values correctly after loading them from CSV"""
-    return df[column].astype(str).str.lower().eq("true")
+def analyze_images(images, report_dir):
+    """Analyze the Formatted and Trusted image datasets."""
 
+    accepted = images[
+        images["status"].eq("trusted")
+    ]
 
-def save_plot(filename):
-    """Save the current chart in the plots folder and free its memory"""
-    plt.tight_layout()
-    plt.savefig(PLOT_DIR / filename, dpi=200, bbox_inches="tight")
-    plt.close()
+    # Calculate acceptance and cleaning statistics.
+    summary = quality_summary(images)
 
-
-# Create plots and calculate image dimensions and aspect ratios
-def plot_image_quality(images):
-    """Analyze image dimensions and aspect ratios"""
-
-    valid = images[
-        images["status"].isin(["trusted", "already_trusted"])
-    ].copy()
-
-    for column in (
-        "width",
-        "height",
-        "aspect_ratio",
-        "size_bytes"
-    ):
-        valid[column] = numeric_column(valid, column)
-
-    plt.figure(figsize=(9, 5))
-    plt.hist(
-        valid["width"].dropna(),
-        bins=25,
-        edgecolor="black"
+    # Generate descriptive profiles and distribution plots.
+    comparison = profile_quality(
+        images,
+        METRICS,
+        report_dir,
+        "image"
     )
-    plt.xlabel("Image width (pixels)")
-    plt.ylabel("Number of images")
-    plt.title("Distribution of Image Widths")
-    save_plot("image_widths.png")
 
-    plt.figure(figsize=(9, 5))
-    plt.hist(
-        valid["aspect_ratio"].dropna(),
-        bins=25,
-        edgecolor="black"
+    # Verify that accepted images were preserved unchanged.
+    changed = int(
+        (
+            accepted["formatted_sha256"]
+            != accepted["trusted_sha256"]
+        ).sum()
     )
-    plt.xlabel("Width / height")
-    plt.ylabel("Number of images")
-    plt.title("Image Aspect Ratio Distribution")
-    save_plot("image_aspect_ratios.png")
 
-    return {
-        "mean_width": valid["width"].mean(),
-        "mean_height": valid["height"].mean(),
-        "mean_aspect_ratio": valid["aspect_ratio"].mean(),
-        "mean_size_kb": valid["size_bytes"].mean() / 1024
-    }
+    # Count quality warnings affecting the accepted images.
+    low_res = flag_count(
+        accepted,
+        "low_resolution"
+    )
 
+    low_contrast = flag_count(
+        accepted,
+        "low_contrast"
+    )
 
-def main():
-    # Read the image validation results produced by trust_images.py
-    images = pd.read_csv(REPORT_DIR / "image_quality.csv")
+    # Count exact duplicates and conflicting species labels.
+    exact = int(
+        images["reason"]
+        .str.startswith("Exact duplicate of ")
+        .sum()
+    )
 
-    # Reuse the original image statistics and two image plots
-    stats = plot_image_quality(images)
+    conflict = int(
+        images["reason"].eq(
+            "Identical pixels with conflicting species labels"
+        ).sum()
+    )
 
-    # Count accepted, excluded and other processing outcomes
-    accepted = images["status"].isin(["trusted", "already_trusted"])
-    excluded = images["status"].eq("excluded")
-    results = {
-        "inspected": len(images),
-        "accepted": int(accepted.sum()),
-        "excluded": int(excluded.sum()),
-        "other": int((~(accepted | excluded)).sum()),
-    }
+    # Interpret the image integrity results.
+    if changed:
 
-    # Save a small summary for the image modality
-    lines = ["IMAGE QUALITY ANALYSIS", "=" * 30]
-    lines.extend(f"{name}: {value}" for name, value in results.items())
-    lines.extend(f"{name}: {value:.2f}" for name, value in stats.items())
-    path = REPORT_DIR / "image_analysis_summary.txt"
-    path.write_text("\n".join(lines), encoding="utf-8")
-    print("\n".join(lines))
-    print("Image analysis saved to:", path)
+        integrity = (
+            f"WARNING: {changed} retained image checksums differ; "
+            "investigate before training."
+        )
+
+    else:
+
+        integrity = (
+            "All retained image checksums match the Formatted Zone."
+            if len(accepted)
+            else "No retained images."
+        )
+
+    # Prepare the image section of the combined report.
+    return "\n".join([
+
+        "## Image quality",
+        "",
+
+        markdown_table(
+            pd.DataFrame(
+                list(summary.items()),
+                columns=["Decision", "Count"]
+            )
+        ),
+
+        "",
+
+        "### Descriptive comparison",
+        "",
+
+        markdown_table(comparison),
+
+        "",
+
+        "![Image distributions](plots/image_distributions.png)",
+        "",
+
+        "### Exclusions",
+        "",
+
+        exclusion_table(images),
+
+        "",
+
+        "### Interpretation and implications",
+        "",
+
+        f"- {integrity} Differences between A and B therefore "
+        "reflect filtering; the intended B-to-C result is "
+        "no change in the original visual data.",
+
+        f"- {exact} exact duplicate images and {conflict} images "
+        "with conflicting species labels were excluded. "
+        "Exact pixel hashing reduces redundancy and one possible "
+        "leakage risk, but it does not detect near-duplicates.",
+
+        f"- {low_res} retained images triggered the low-resolution "
+        f"warning and {low_contrast} triggered the low-contrast "
+        "warning. These are screening heuristics, not proof "
+        "of unusable images. Inspect flagged images before "
+        "deciding whether stronger filtering is justified.",
+
+        "- Image size and aspect-ratio variability motivate "
+        "consistent preprocessing at model input. Resizing "
+        "is not a Trusted Zone correction.",
+
+        "- The brightness and contrast profiles inform "
+        "augmentation choices. Do not blindly apply aggressive "
+        "color transformations because color and plumage are "
+        "important to bird descriptions. Verify that augmentation "
+        "preserves caption meaning and apply it only to training data.",
+
+        ""
+    ])
 
 
 if __name__ == "__main__":
-    main()
+
+    config, report_dir = get_context()
+
+    images = read_quality(
+        report_dir,
+        "image_quality.csv",
+        config
+    )
+
+    print(
+        analyze_images(images, report_dir)
+    )

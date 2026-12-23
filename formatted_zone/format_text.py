@@ -1,108 +1,70 @@
+"""Standardize original descriptions to UTF-8 text."""
 
-import json
-import re
-from pathlib import PurePosixPath
+import codecs
 
-from formatted_zone import (
-    s3, SOURCE_BUCKET, TARGET_BUCKET,
-    PERSISTENT_PREFIX, ensure_bucket,
-    list_files, target_key, exists
-)
-
-PREFIX = PERSISTENT_PREFIX + "huggingface_cub200/text/"
+from formatted_zone.formatted_zone import run_formatter
 
 
-def extract_text(raw, extension):
-    if extension == ".json":
-        data = json.loads(raw.decode("utf-8-sig"))
+def format_text(raw):
+    """Return canonical UTF-8 bytes and formatting information."""
 
-        if isinstance(data, str):
-            return data
+    # Detect explicit encoding markers.
+    # Check UTF-32 before UTF-16 because their markers can overlap.
+    if raw.startswith((
+        codecs.BOM_UTF32_LE,
+        codecs.BOM_UTF32_BE
+    )):
+        encoding = "utf-32"
 
-        if isinstance(data, dict):
-            for field in (
-                "text", "description", "caption", "sentences"
-            ):
-                value = data.get(field)
+    elif raw.startswith((
+        codecs.BOM_UTF16_LE,
+        codecs.BOM_UTF16_BE
+    )):
+        encoding = "utf-16"
 
-                if isinstance(value, str):
-                    return value
+    elif raw.startswith(codecs.BOM_UTF8):
 
-                if isinstance(value, list):
-                    if all(isinstance(x, str) for x in value):
-                        return "\n".join(value)
+        encoding = "utf-8-sig"
 
-        raise ValueError("No supported text field in JSON")
+    else:
 
-    # check for common text encodings
-    for encoding in ("utf-8-sig", "utf-16", "cp1252"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeError:
-            continue
+        # The default encoding is UTF-8.
+        # ASCII text is also compatible with UTF-8.
+        encoding = "utf-8"
 
-    raise ValueError("Unsupported text encoding")
+    # Decode strictly instead of guessing an unknown encoding.
+    text = raw.decode(encoding)
 
-
-def normalize_text(text):
-    # replace endlines with \n
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-
-    # ensure that each line is stripped of trailing whitespace
-    lines = [line.rstrip() for line in text.split("\n")]
-
-    # remove any extra blank lines at the start and end of the text
-    result = "\n".join(lines)
-    result = re.sub(r"\n{3,}", "\n\n", result)
-
-    return result.strip() + "\n"
-
-
-def main():
-    ensure_bucket()
-    converted = skipped = failed = 0
-
-    for key in list_files(PREFIX):
-        extension = PurePosixPath(key).suffix.lower()
-
-        if extension not in (".txt", ".json", ".csv", ".md", ".log"):
-            continue
-
-        destination = target_key(key, ".txt")
-
-        if exists(destination):
-            skipped += 1
-            continue
-
-        try:
-            response = s3.get_object(
-                Bucket=SOURCE_BUCKET, Key=key
-            )
-
-            raw = response["Body"].read()
-            text = extract_text(raw, extension)
-            text = normalize_text(text)
-
-            s3.put_object(
-                Bucket=TARGET_BUCKET,
-                Key=destination,
-                Body=text.encode("utf-8"),
-                ContentType="text/plain; charset=utf-8",
-                Metadata={"original-key": key}
-            )
-
-            print("TXT:", destination)
-            converted += 1
-
-        except Exception as error:
-            print("ERROR:", key, error)
-            failed += 1
-
-    print(
-        f"\nText: converted={converted}, "
-        f"skipped={skipped}, failed={failed}"
+    # Standardize Windows and older Mac line endings.
+    # Preserve all original caption lines.
+    text = text.replace(
+        "\r\n", "\n"
+    ).replace(
+        "\r", "\n"
     )
+
+    # Convert the text to UTF-8 without a byte order mark.
+    data = text.encode("utf-8")
+
+    # Determine whether the original bytes were changed.
+    action = (
+        "copied" if data == raw else "converted"
+    )
+
+    # Record the original and canonical encodings.
+    details = {
+        "source-encoding": encoding,
+        "canonical-format": "txt-utf8"
+    }
+
+    return data, action, details
 
 
 if __name__ == "__main__":
-    main()
+
+    run_formatter(
+        "text",
+        ".txt",
+        "text/plain; charset=utf-8",
+        format_text
+    )

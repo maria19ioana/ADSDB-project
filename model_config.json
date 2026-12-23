@@ -1,0 +1,7 @@
+{
+    "model_id": "openai/clip-vit-base-patch16",
+    "model_revision": "57c216476eefef5ab752ec549e440a49ae4ae5f3",
+    "image_size": 224,
+    "context_length": 77,
+    "embedding_dimension": 512
+}

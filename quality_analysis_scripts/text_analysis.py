@@ -1,173 +1,210 @@
-"""Analyze text quality from the Trusted Zone CSV results"""
+"""Caption-specific quality profiles and implications for CLIP."""
 
-from pathlib import Path
-
-import matplotlib
-matplotlib.use("Agg")
-
-import matplotlib.pyplot as plt
 import pandas as pd
 
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-if (SCRIPT_DIR / "quality_reports").is_dir():
-    PROJECT_DIR = SCRIPT_DIR
-else:
-    PROJECT_DIR = SCRIPT_DIR.parent
-
-# Read existing Trusted Zone CSVs and save plots in the same report folder
-REPORT_DIR = PROJECT_DIR / "quality_reports"
-PLOT_DIR = REPORT_DIR / "plots"
-PLOT_DIR.mkdir(parents=True, exist_ok=True)
-
-
-def numeric_column(df, column):
-    """Read a numeric CSV column, treating invalid values as missing."""
-    return pd.to_numeric(df[column], errors="coerce")
+from quality_analysis_scripts.quality_common import (
+    get_context,
+    read_quality,
+    numeric,
+    flag_count,
+    quality_summary,
+    profile_quality,
+    markdown_table,
+    exclusion_table
+)
 
 
-def boolean_column(df, column):
-    """Read True/False values correctly after loading them from CSV."""
-    return df[column].astype(str).str.lower().eq("true")
+# Define the numerical text quality metrics.
+METRICS = {
+    "size_bytes": "File size (bytes)",
+    "characters": "Characters per file",
+    "words": "Words per file",
+    "lines": "Lines per file",
+    "nonempty_lines": "Nonempty lines per file",
+    "blank_lines": "Blank lines per file",
+    "mean_words_per_caption": "Mean words per nonempty line (per file)"
+}
 
 
-def save_plot(filename):
-    """Save the current chart in the plots folder and free its memory"""
-    plt.tight_layout()
-    plt.savefig(PLOT_DIR / filename, dpi=200, bbox_inches="tight")
-    plt.close()
-
-
-# Measure description lengths and the effect of text cleaning
-def plot_text_quality(texts):
-    """Analyze text lengths and cleaning effects."""
+def analyze_text(texts, report_dir):
+    """Analyze caption cleaning without creating training pairs."""
 
     accepted = texts[
-        texts["status"].isin(["trusted", "cleaned", "already_trusted"])
-    ].copy()
+        texts["status"].eq("trusted")
+    ]
 
-    for column in (
-        "original_chars",
-        "cleaned_chars",
-        "original_words",
-        "cleaned_words"
-    ):
-        accepted[column] = numeric_column(
-            accepted, column
-        )
+    # Calculate acceptance and cleaning statistics.
+    summary = quality_summary(texts)
 
-    plt.figure(figsize=(9, 5))
-    plt.hist(
-        accepted["cleaned_words"].dropna(),
-        bins=25,
-        edgecolor="black"
+    # Generate descriptive profiles and distribution plots.
+    comparison = profile_quality(
+        texts,
+        METRICS,
+        report_dir,
+        "text"
     )
-    plt.xlabel("Words per description")
-    plt.ylabel("Number of descriptions")
-    plt.title("Text Description Lengths")
-    save_plot("text_word_counts.png")
 
-    original_total = accepted["original_chars"].sum()
-    cleaned_total = accepted["cleaned_chars"].sum()
-
-    plt.figure(figsize=(7, 5))
-    plt.bar(
-        ["Before cleaning", "After cleaning"],
-        [original_total, cleaned_total]
-    )
-    plt.ylabel("Total characters")
-    plt.title("Effect of Text Cleaning")
-    save_plot("text_cleaning_effect.png")
-
-    return {
-        "mean_words": accepted["cleaned_words"].mean(),
-        "median_words": accepted["cleaned_words"].median(),
-        "original_chars": original_total,
-        "cleaned_chars": cleaned_total,
-        "removed_chars": original_total - cleaned_total
+    # Define the cleaning operations performed in trust_text.py.
+    operations = {
+        "blank_lines_removed": "Blank lines removed",
+        "duplicate_captions_removed": "Duplicate captions removed",
+        "nontext_lines_removed": "Nontext lines removed",
+        "whitespace_lines_normalized":
+            "Retained lines with normalized whitespace"
     }
 
+    cleaning = {}
 
-# Count how many characters were removed from each accepted text
-def analyze_text_changes(texts):
-    """Measure exactly how much each text file changed."""
+    # Count cleaning operations actually applied to retained assets.
+    for column, label in operations.items():
 
-    accepted = texts.loc[
-        texts["status"].isin(["trusted", "cleaned", "already_trusted"])
-    ].copy()
+        values = numeric(accepted, column)
 
-    accepted["original_chars"] = numeric_column(
-        accepted, "original_chars"
-    )
+        if values.isna().any():
+            raise ValueError(
+                f"Missing retained cleaning count: {column}"
+            )
 
-    accepted["cleaned_chars"] = numeric_column(
-        accepted, "cleaned_chars"
-    )
+        cleaning[label] = int(values.sum())
 
-    accepted["characters_removed"] = (
-        accepted["original_chars"]
-        - accepted["cleaned_chars"]
-    )
-
-    distribution = (
-        accepted["characters_removed"]
-        .value_counts()
-        .sort_index()
-        .rename_axis("characters_removed")
-        .reset_index(name="files")
-    )
-
-    distribution.to_csv(
-        REPORT_DIR / "text_change_distribution.csv",
+    # Save a separate summary of the cleaning operations.
+    pd.DataFrame(
+        list(cleaning.items()),
+        columns=["Operation", "Count"]
+    ).to_csv(
+        report_dir / "text_cleaning_summary.csv",
         index=False
     )
 
-    plt.figure(figsize=(8, 5))
-    plt.bar(
-        distribution["characters_removed"].astype(str),
-        distribution["files"]
+    # Count nonempty lines before cleaning.
+    # Only retained files are included in this comparison.
+    before_lines = int(
+        numeric(
+            accepted,
+            "before_nonempty_lines"
+        ).sum()
     )
-    plt.xlabel("Net characters removed per file")
-    plt.ylabel("Number of text files")
-    plt.title("Distribution of Text Cleaning Changes")
 
-    save_plot("text_change_distribution.png")
+    # Count usable caption lines after cleaning.
+    final_captions = int(
+        numeric(
+            accepted,
+            "after_nonempty_lines"
+        ).sum()
+    )
 
-    print("\n========== TEXT CLEANING ==========")
-    print(distribution.to_string(index=False))
+    # Count text files containing quality warnings.
+    short = flag_count(
+        accepted,
+        "short_caption"
+    )
 
-    return distribution
+    repeated = flag_count(
+        accepted,
+        "identical_description_file"
+    )
 
+    # Calculate the reduction caused by cleaning.
+    removed = before_lines - final_captions
 
-def main():
-    # Read the text validation and cleaning results from trust_text.py.
-    texts = pd.read_csv(REPORT_DIR / "text_quality.csv")
+    reduction = (
+        f"{100 * removed / before_lines:.2f}%"
+        if before_lines
+        else "not applicable"
+    )
 
-    # Keep the original text-length and cleaning plots
-    stats = plot_text_quality(texts)
-    changes = analyze_text_changes(texts)
+    # Prepare the text section of the combined Markdown report.
+    return "\n".join([
 
-    # Include already-trusted texts - they may also have been cleaned
-    accepted = texts["status"].isin(["trusted", "cleaned", "already_trusted"])
-    cleaned = boolean_column(texts.loc[accepted], "changed")
-    short = boolean_column(texts.loc[accepted], "short_text")
+        "## Text quality",
+        "",
 
-    # Summarize text quality
-    results = {
-        "inspected": len(texts),
-        "accepted": int(accepted.sum()),
-        "excluded": int(texts["status"].eq("excluded").sum()),
-        "cleaned": int(cleaned.sum()),
-        "short_text_warnings": int(short.sum()),
-    }
-    lines = ["TEXT QUALITY ANALYSIS", "=" * 30]
-    lines.extend(f"{name}: {value}" for name, value in results.items())
-    lines.extend(f"{name}: {value:.2f}" for name, value in stats.items())
-    path = REPORT_DIR / "text_analysis_summary.txt"
-    path.write_text("\n".join(lines), encoding="utf-8")
-    print("\n".join(lines))
-    print("Text analysis saved to:", path)
+        markdown_table(
+            pd.DataFrame(
+                list(summary.items()),
+                columns=["Decision", "Count"]
+            )
+        ),
+
+        "",
+
+        "### Descriptive comparison",
+        "",
+
+        markdown_table(comparison),
+
+        "",
+
+        "![Text distributions](plots/text_distributions.png)",
+        "",
+
+        "### Cleaning operations (retained files)",
+        "",
+
+        markdown_table(
+            pd.DataFrame(
+                list(cleaning.items()),
+                columns=["Operation", "Count"]
+            )
+        ),
+
+        "",
+
+        "### Exclusions",
+        "",
+
+        exclusion_table(texts),
+
+        "",
+
+        "### Interpretation and implications",
+        "",
+
+        f"- Retained files contain {before_lines} nonempty lines "
+        f"before cleaning and {final_captions} usable caption lines "
+        f"afterwards. The reduction of {removed} ({reduction}) "
+        "describes the effect of cleaning, separately "
+        "from file exclusions.",
+
+        f"- {summary['Cleaned']} retained text files changed; "
+        f"{summary['Unchanged']} did not. A small change is "
+        "acceptable if the source captions were already clean. "
+        "Do not remove useful descriptions just to obtain "
+        "a larger numerical improvement.",
+
+        f"- {short} retained files contain at least one short "
+        f"caption; {repeated} retained files belong to "
+        "identical-description groups. Similar descriptions "
+        "may be legitimate for visually similar birds, "
+        "so these files were not automatically removed.",
+
+        "- Individual caption boundaries were preserved. "
+        "All captions associated with the same image must later "
+        "remain in the same split. Identical captions can also "
+        "introduce ambiguous negatives in contrastive learning.",
+
+        "- Word counts are descriptive, not CLIP token counts. "
+        "Verify token lengths with the actual training tokenizer "
+        "in the analytical zone.",
+
+        "- Text cleaning cannot verify whether a caption "
+        "accurately describes its image. Pair-level semantic "
+        "verification is a later requirement.",
+
+        ""
+    ])
 
 
 if __name__ == "__main__":
-    main()
+
+    config, report_dir = get_context()
+
+    texts = read_quality(
+        report_dir,
+        "text_quality.csv",
+        config
+    )
+
+    print(
+        analyze_text(texts, report_dir)
+    )

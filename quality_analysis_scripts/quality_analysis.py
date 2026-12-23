@@ -1,507 +1,422 @@
-"""Run all three quality analyses and produce one combined Markdown report
+"""Run both modality analyses and write one consolidated quality report."""
 
-This file coordinates the separate image, text and audio modules.
-"""
+import logging
 
-from pathlib import Path
+from quality_analysis_scripts.quality_common import (
+    get_context,
+    read_quality,
+    quality_summary,
+    markdown_table,
+    numeric
+)
 
-# Use the same plotting backend as the individual analysis scripts
-import matplotlib
-matplotlib.use("Agg")
+from quality_analysis_scripts.image_analysis import analyze_images
+from quality_analysis_scripts.text_analysis import analyze_text
 
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 
 
-from image_analysis import plot_image_quality
-from text_analysis import plot_text_quality, analyze_text_changes
-from audio_analysis import plot_audio_quality, analyze_audio_warnings
+def analyze_coverage(images, texts, report_dir):
+    """Measure the availability of valid image-text pairs."""
 
-# Find quality_reports in the project root
-SCRIPT_DIR = Path(__file__).resolve().parent
-if (SCRIPT_DIR / "quality_reports").is_dir():
-    PROJECT_DIR = SCRIPT_DIR
-else:
-    PROJECT_DIR = SCRIPT_DIR.parent
+    # Select the necessary text information.
+    text_records = texts[[
+        "pair_id",
+        "species",
+        "status"
+    ]].copy()
 
-REPORT_DIR = PROJECT_DIR / "quality_reports"
-PLOT_DIR = REPORT_DIR / "plots"
-PLOT_DIR.mkdir(parents=True, exist_ok=True)
-IMAGE_REPORT = REPORT_DIR / "image_quality.csv"
-TEXT_REPORT = REPORT_DIR / "text_quality.csv"
-AUDIO_REPORT = REPORT_DIR / "audio_quality.csv"
-
-
-def load_reports():
-    """Read the three quality CSVs created by the Trusted Zone scripts"""
-    images = pd.read_csv(IMAGE_REPORT)
-    texts = pd.read_csv(TEXT_REPORT)
-    audio = pd.read_csv(AUDIO_REPORT)
-    return images, texts, audio
-
-
-def numeric_column(df, column):
-    """Convert a CSV column to numbers - invalid entries become missing."""
-    return pd.to_numeric(df[column], errors="coerce")
-
-
-def boolean_column(df, column):
-    """Read True/False values consistently from CSV"""
-    return df[column].astype(str).str.lower().eq("true")
-
-
-def save_plot(filename):
-    """Save a plot to quality_reports/plots and close it"""
-    plt.tight_layout()
-    plt.savefig(PLOT_DIR / filename, dpi=200, bbox_inches="tight")
-    plt.close()
-
-
-def markdown_table(df):
-    """Create a Markdown table"""
-    def cell(value):
-        if pd.isna(value):
-            return ""
-        return str(value).replace("|", "\\|").replace("\n", " ")
-
-    columns = [str(column) for column in df.columns]
-    lines = ["| " + " | ".join(columns) + " |"]
-    lines.append("| " + " | ".join("---" for _ in columns) + " |")
-    for row in df.itertuples(index=False, name=None):
-        lines.append("| " + " | ".join(cell(value) for value in row) + " |")
-    return "\n".join(lines)
-
-
-def plot_species_coverage(images, texts, audio):
-    """Compare modality coverage across bird species"""
-
-    image_counts = images[
-        images["status"].isin(["trusted", "already_trusted"])
-    ]["species"].value_counts()
-
-    text_counts = texts[
-        texts["status"].isin(["trusted", "cleaned", "already_trusted"])
-    ]["species"].value_counts()
-
-    audio_counts = audio[
-        audio["status"].isin(["trusted", "already_trusted"])
-    ]["species"].value_counts()
-
-    species = sorted(
-        set(image_counts.index)
-        | set(text_counts.index)
-        | set(audio_counts.index)
+    text_records["after_nonempty_lines"] = numeric(
+        texts,
+        "after_nonempty_lines"
     )
 
-    coverage = pd.DataFrame({
-        "species": species,
-        "images": [image_counts.get(s, 0) for s in species],
-        "texts": [text_counts.get(s, 0) for s in species],
-        "audio": [audio_counts.get(s, 0) for s in species]
-    })
+    # Match the original image and text records using pair_id.
+    # Each identifier must correspond to exactly one image
+    # and one text file.
+    joined = images[[
+        "pair_id",
+        "species",
+        "status"
+    ]].merge(
+        text_records,
+        on="pair_id",
+        how="outer",
+        suffixes=("_image", "_text"),
+        indicator=True,
+        validate="one_to_one"
+    )
+
+    # Verify that original image and text identifiers match.
+    if not joined["_merge"].eq("both").all():
+
+        raise ValueError(
+            "Original image and text identifiers do not match"
+        )
+
+    # Verify that matching assets belong to the same species.
+    if not joined["species_image"].eq(
+        joined["species_text"]
+    ).all():
+
+        raise ValueError(
+            "Conflicting species for the same pair_id"
+        )
+
+    # Identify accepted images and text files.
+    joined["image_ok"] = joined["status_image"].eq("trusted")
+
+    joined["text_ok"] = joined["status_text"].eq("trusted")
+
+    # A complete pair requires both assets to be accepted.
+    joined["complete"] = (
+        joined["image_ok"]
+        & joined["text_ok"]
+    )
+
+    # Identify missing modalities after quality processing.
+    joined["image_only"] = (
+        joined["image_ok"]
+        & ~joined["text_ok"]
+    )
+
+    joined["text_only"] = (
+        ~joined["image_ok"]
+        & joined["text_ok"]
+    )
+
+    joined["neither"] = (
+        ~joined["image_ok"]
+        & ~joined["text_ok"]
+    )
+
+    # Count the usable captions associated with complete pairs.
+    captions = pd.to_numeric(
+        joined["after_nonempty_lines"],
+        errors="coerce"
+    )
+
+    if captions[joined["complete"]].isna().any():
+
+        raise ValueError(
+            "Missing caption count for a complete pair"
+        )
+
+    joined["usable_captions"] = captions.where(
+        joined["complete"],
+        0
+    )
+
+    # Calculate quality coverage separately for every bird species.
+    coverage = joined.groupby(
+        "species_image",
+        sort=True
+    ).agg(
+        original_pairs=("pair_id", "size"),
+        accepted_images=("image_ok", "sum"),
+        accepted_texts=("text_ok", "sum"),
+        complete_pairs=("complete", "sum"),
+        image_only=("image_only", "sum"),
+        text_only=("text_only", "sum"),
+        neither=("neither", "sum"),
+        usable_captions=("usable_captions", "sum")
+    ).reset_index().rename(
+        columns={"species_image": "species"}
+    )
+
+    # Calculate the percentage of retained pairs for each species.
+    coverage["pair_retention_pct"] = (
+        100
+        * coverage["complete_pairs"]
+        / coverage["original_pairs"]
+    )
 
     coverage.to_csv(
-        REPORT_DIR / "species_coverage.csv",
+        report_dir / "species_coverage.csv",
         index=False
     )
 
-    x = np.arange(len(species))
-    width = 0.26
-
-    plt.figure(figsize=(15, 6))
-    plt.bar(
-        x - width,
-        coverage["images"],
-        width,
-        label="Images"
-    )
-    plt.bar(
-        x,
-        coverage["texts"],
-        width,
-        label="Text"
-    )
-    plt.bar(
-        x + width,
-        coverage["audio"],
-        width,
-        label="Audio"
+    # Plot original versus complete trusted pairs per species.
+    fig, ax = plt.subplots(
+        figsize=(11, max(5, len(coverage) * 0.27))
     )
 
-    plt.xticks(
-        x,
-        [s.split(".")[0] for s in species],
-        rotation=45
-    )
-    plt.xlabel("Bird species ID")
-    plt.ylabel("Number of files")
-    plt.title("Multimodal Coverage by Bird Species")
-    plt.legend()
-
-    save_plot("species_coverage.png")
-
-    return coverage
-
-def plot_quality_outcomes(images, texts, audio):
-    """Compare accepted and excluded files by modality"""
-
-    datasets = {
-        "Images": images,
-        "Text": texts,
-        "Audio": audio
-    }
-
-    labels = []
-    accepted = []
-    excluded = []
-
-    accepted_statuses = {
-        "trusted",
-        "already_trusted",
-        "cleaned"
-    }
-
-    for name, df in datasets.items():
-        labels.append(name)
-
-        accepted.append(
-            int(df["status"].isin(accepted_statuses).sum())
-        )
-
-        excluded.append(
-            int((df["status"] == "excluded").sum())
-        )
-
-    x = np.arange(len(labels))
-
-    plt.figure(figsize=(8, 5))
-    plt.bar(x, accepted, label="Accepted")
-    plt.bar(
-        x,
-        excluded,
-        bottom=accepted,
-        label="Excluded"
-    )
-    plt.xticks(x, labels)
-    plt.ylabel("Number of files")
-    plt.title("Trusted Zone Quality Outcomes")
-    plt.legend()
-
-    save_plot("quality_outcomes.png")
-
-def write_summary(images, texts, audio,
-                  image_stats, text_stats,
-                  audio_stats, coverage):
-    """Save a summary of the analysis"""
-
-    summary = []
-
-    summary.append("TRUSTED ZONE QUALITY ANALYSIS")
-    summary.append("=" * 40)
-
-    summary.append("\nDATASET OVERVIEW")
-    summary.append(f"Images inspected: {len(images)}")
-    summary.append(f"Texts inspected: {len(texts)}")
-    summary.append(f"Audio inspected: {len(audio)}")
-    summary.append(
-        f"Species represented: {len(coverage)}"
+    ax.barh(
+        coverage["species"],
+        coverage["original_pairs"],
+        color="#cbd5e1",
+        label="Original pairs"
     )
 
-    summary.append("\nIMAGE QUALITY")
-    for key, value in image_stats.items():
-        summary.append(f"{key}: {value:.2f}")
-
-    summary.append("\nTEXT QUALITY")
-    for key, value in text_stats.items():
-        summary.append(f"{key}: {value:.2f}")
-
-    summary.append("\nAUDIO QUALITY")
-    for key, value in audio_stats.items():
-        summary.append(f"{key}: {value:.2f}")
-
-    summary.append("\nSPECIES COVERAGE")
-    summary.append(coverage.to_string(index=False))
-
-    summary_path = REPORT_DIR / "quality_summary.txt"
-
-    summary_path.write_text(
-        "\n".join(summary),
-        encoding="utf-8"
+    ax.barh(
+        coverage["species"],
+        coverage["complete_pairs"],
+        color="#16803c",
+        label="Complete trusted pairs"
     )
 
-    print("\n".join(summary))
-    print(f"\nSummary saved to: {summary_path}")
+    ax.invert_yaxis()
 
-def analyze_completeness(coverage):
-    """Identify species missing one or more modalities"""
-
-    result = coverage.copy()
-
-    for modality in ("images", "texts", "audio"):
-        result[f"has_{modality}"] = result[modality] > 0
-
-    result["modalities_present"] = (
-        result[
-            ["has_images", "has_texts", "has_audio"]
-        ].sum(axis=1)
+    ax.set_xlabel(
+        "Number of image-text pairs"
     )
 
-    result["complete"] = result["modalities_present"] == 3
-
-    result.to_csv(
-        REPORT_DIR / "modality_completeness.csv",
-        index=False
+    ax.set_title(
+        "Species coverage before and after quality processing"
     )
 
-    complete = int(result["complete"].sum())
-    total = len(result)
-    incomplete = result.loc[
-        ~result["complete"], "species"
-    ].tolist()
+    ax.legend(loc="lower right")
 
-    print("\n========== MODALITY COMPLETENESS ==========")
-    print(f"Species with all 3 modalities: {complete}/{total}")
-    print(f"Species missing a modality: {total - complete}")
+    fig.tight_layout()
 
-    for species in incomplete:
-        print("Missing modality:", species)
-
-    return result
-
-def analyze_before_after(images, texts, audio):
-    """Summarize processing decisions across modalities"""
-
-    datasets = {
-        "Images": images,
-        "Text": texts,
-        "Audio": audio
-    }
-
-    rows = []
-
-    for modality, df in datasets.items():
-        statuses = df["status"].astype(str).str.lower()
-
-        accepted = int(
-            statuses.isin(
-                ["trusted", "already_trusted", "cleaned"]
-            ).sum()
-        )
-
-        excluded = int((statuses == "excluded").sum())
-        errors = int((statuses == "error").sum())
-
-        cleaned = (
-            int(
-                boolean_column(
-                    df.loc[
-                        statuses.isin(
-                            ["trusted", "cleaned", "already_trusted"]
-                        )
-                    ],
-                    "changed"
-                ).sum()
-            )
-            if modality == "Text"
-            else 0
-        )
-
-        if modality == "Audio":
-            flagged = int(
-                boolean_column(
-                    df.loc[statuses.isin(["trusted", "already_trusted"])],
-                    "mostly_silent"
-                ).sum()
-            )
-        elif modality == "Text":
-            flagged = int(
-                boolean_column(
-                    df.loc[
-                        statuses.isin(["trusted", "cleaned", "already_trusted"])
-                    ],
-                    "short_text"
-                ).sum()
-            )
-        else:
-            flagged = 0
-
-        rows.append({
-            "modality": modality,
-            "formatted_files_inspected": len(df),
-            "trusted_files_accepted": accepted,
-            "excluded_files": excluded,
-            "processing_errors": errors,
-            "cleaned_files": cleaned,
-            "flagged_files": flagged,
-            "acceptance_percentage": round(
-                100 * accepted / len(df), 2
-            ) if len(df) else 0
-        })
-
-    result = pd.DataFrame(rows)
-
-    result.to_csv(
-        REPORT_DIR / "before_after_quality.csv",
-        index=False
+    fig.savefig(
+        report_dir / "plots" / "species_coverage.png",
+        dpi=180
     )
 
-    print("\n========== BEFORE / AFTER ==========")
-    print(result.to_string(index=False))
+    plt.close(fig)
 
-    return result
-
-def write_final_report(
-    completeness,
-    audio_summary,
-    flagged_audio,
-    before_after,
-    text_changes
-):
-    """Generate a report based on measured results."""
-
-    total_species = len(completeness)
-    complete_species = int(completeness["complete"].sum())
-
-    missing_audio = completeness.loc[
-        ~completeness["has_audio"], "species"
-    ].tolist()
-
-    audio_row = before_after.loc[
-        before_after["modality"] == "Audio"
-    ].iloc[0]
-
-    text_row = before_after.loc[
-        before_after["modality"] == "Text"
-    ].iloc[0]
-
-    total_original_chars = 0
-    total_removed_chars = 0
-
-    for _, row in text_changes.iterrows():
-        total_removed_chars += (
-            row["characters_removed"] * row["files"]
-        )
-
-    # Use the original character total from the text quality report.
-    texts = pd.read_csv(TEXT_REPORT)
-
-    total_original_chars = numeric_column(
-        texts, "original_chars"
-    ).sum()
-
-    cleaning_percentage = (
-        100 * total_removed_chars / total_original_chars
-        if total_original_chars else 0
+    # Calculate overall pair availability.
+    total = int(
+        coverage["original_pairs"].sum()
     )
 
-    lines = [
-        "# Data Quality Assessment",
-        "",
-        "## 1. Scope",
-        "",
-        "The analysis evaluates image, text and audio files "
-        "processed from the Formatted Zone into the Trusted Zone.",
-        "",
-        "## 2. Integrity and acceptance",
-        "",
-        markdown_table(before_after),
-        ""
-        "## 3. Multimodal completeness",
-        "",
-        f"{complete_species} of {total_species} species "
-        "have at least one file in each modality.",
-        "",
-        "Species without audio:",
-        ""
-    ]
+    complete = int(
+        coverage["complete_pairs"].sum()
+    )
 
-    if missing_audio:
-        lines.extend(
-            f"- {species}" for species in missing_audio
-        )
-    else:
-        lines.append("- None")
+    minimum = int(
+        coverage["complete_pairs"].min()
+    )
 
-    lines.extend([
-        ""
-        "## 4. Audio quality",
+    maximum = int(
+        coverage["complete_pairs"].max()
+    )
+
+    # Count the species affected by asset exclusions.
+    affected = int(
+        (
+            coverage["complete_pairs"]
+            < coverage["original_pairs"]
+        ).sum()
+    )
+
+    empty = int(
+        coverage["complete_pairs"].eq(0).sum()
+    )
+
+    caption_count = int(
+        coverage["usable_captions"].sum()
+    )
+
+    # Assess whether the quality processes affected class balance.
+    balance = (
+        "The retained pair count remains balanced across species."
+        if minimum == maximum and complete > 0
+        else
+        "Pair counts are unequal or no pairs remain. Investigate "
+        "coverage before designing the stratified splits and "
+        "report any imbalance."
+    )
+
+    # Prepare the coverage section of the final report.
+    return "\n".join([
+
+        "## Image-text availability and species coverage",
         "",
-        f"{len(flagged_audio)} of "
-        f"{int(audio_row['trusted_files_accepted'])} accepted "
-        "recordings were flagged as mostly silent.",
+
+        f"- Original image-text identifiers: {total}",
+
+        f"- Complete accepted pairs: {complete} "
+        f"({100 * complete / total:.2f}%)",
+
+        f"- Accepted image only: "
+        f"{int(coverage['image_only'].sum())}",
+
+        f"- Accepted text only: "
+        f"{int(coverage['text_only'].sum())}",
+
+        f"- Neither accepted: "
+        f"{int(coverage['neither'].sum())}",
+
+        f"- Available caption lines for complete pairs: "
+        f"{caption_count}",
+
+        f"- Species with losses: {affected}; "
+        f"species with no complete pairs: {empty}",
+
+        f"- Complete pairs per species: "
+        f"minimum {minimum}, maximum {maximum}.",
+
         "",
-        "These recordings were retained because low amplitude "
-        "does not necessarily imply unusable bird vocalizations.",
+
+        "![Species coverage](plots/species_coverage.png)",
         "",
-        "### Warnings by species",
+
+        f"**Interpretation:** {balance} This is an identifier-level "
+        "availability check, not proof of semantic image-caption "
+        "alignment. It does not create, split or augment "
+        "the training dataset.",
+
         "",
-        markdown_table(audio_summary),
-        "",
-        "## 5. Text cleaning",
-        "",
-        f"{int(text_row['cleaned_files'])} text files "
-        "were modified during cleaning.",
-        "",
-        f"Net characters removed: {int(total_removed_chars)} "
-        f"({cleaning_percentage:.3f}% of original characters).",
-        "",
-        "### Net character changes per file",
-        "",
-        markdown_table(text_changes),
-        "",
-        "A one-character reduction is consistent with removal "
-        "of a trailing newline, but this should be verified "
-        "against original file contents.",
-        "",
-        "## 6. Remaining limitations",
-        "",
-        "- Audio is missing for some bird species.",
-        "- Quiet audio may contain useful vocalizations.",
+
+        "All complete pairs should undergo the analytical-zone "
+        "preparation and pair-quality checks before training. "
+        "Split at image level, and keep every caption and any "
+        "later augmented variants of an image in its assigned split.",
+
         ""
     ])
 
-    report_path = REPORT_DIR / "final_quality_report.md"
 
-    report_path.write_text(
-        "\n".join(lines),
+def main():
+
+    # Locate the quality reports for the configured dataset version.
+    config, report_dir = get_context()
+
+    # Configure console and file logging.
+    log_dir = report_dir.parent.parent / "logs"
+    log_dir.mkdir(exist_ok=True)
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(message)s",
+        handlers=[
+            logging.StreamHandler(),
+            logging.FileHandler(
+                log_dir / "quality_analysis.log",
+                encoding="utf-8"
+            )
+        ]
+    )
+
+    logger = logging.getLogger(__name__)
+
+    # Load the reports produced by the Trusted Zone scripts.
+    images = read_quality(
+        report_dir,
+        "image_quality.csv",
+        config
+    )
+
+    texts = read_quality(
+        report_dir,
+        "text_quality.csv",
+        config
+    )
+
+    logger.info(
+        "Loaded %d image and %d text quality records",
+        len(images),
+        len(texts)
+    )
+
+    # Execute the independent modality analyses.
+    image_section = analyze_images(
+        images,
+        report_dir
+    )
+
+    text_section = analyze_text(
+        texts,
+        report_dir
+    )
+
+    # Assess the coverage of complete accepted pairs.
+    coverage_section = analyze_coverage(
+        images,
+        texts,
+        report_dir
+    )
+
+    # Create an overall quality summary.
+    summary = pd.DataFrame([
+
+        {
+            "Modality": "Images",
+            **quality_summary(images)
+        },
+
+        {
+            "Modality": "Text files",
+            **quality_summary(texts)
+        }
+
+    ])
+
+    summary.to_csv(
+        report_dir / "quality_summary.csv",
+        index=False
+    )
+
+    # Combine the different results into one Markdown report.
+    sections = [
+
+        f"# Trusted Zone quality report — "
+        f"{config['dataset_version']}",
+
+        "",
+
+        "## Overall assessment",
+        "",
+
+        markdown_table(summary),
+
+        "",
+
+        "A = all formatted assets with available measurements. "
+        "B = retained assets before cleaning. "
+        "C = those same retained assets after cleaning. "
+        "Missing metrics are not replaced with zeros. "
+        "C minus B is the mean paired change; the distribution "
+        "plots show percentages of measured assets.",
+
+        "",
+
+        image_section,
+
+        text_section,
+
+        coverage_section,
+
+        "## Limitations and next steps",
+        "",
+
+        "These checks measure file integrity, structural quality, "
+        "exact duplicates and coverage, not model accuracy or "
+        "semantic correctness. Inspect flagged assets and samples "
+        "of image-caption pairs. Detecting near-duplicates, "
+        "verifying alignment and controlling data leakage belong "
+        "to the subsequent analytical preparation. Use these profiles "
+        "to justify the training preprocessing and augmentation "
+        "decisions, and evaluate their impact experimentally.",
+
+        ""
+    ]
+
+    # Write a temporary report first to prevent incomplete outputs.
+    report = report_dir / "quality_report.md"
+    temporary = report.with_suffix(".tmp")
+
+    temporary.write_text(
+        "\n".join(sections),
         encoding="utf-8"
     )
 
-    print(f"\nFinal report saved to: {report_path}")
+    temporary.replace(report)
 
+    logger.info(
+        "Quality summary:\n%s",
+        summary.to_string(index=False)
+    )
 
-def main():
-    """Coordinate the three independent analyses and build the final report"""
-    # These CSVs must already exist from trust_images/text/audio.py
-    images, texts, audio = load_reports()
-
-    # Each modality's analysis has its own py file
-    # These calls also save the modality-specific PNG plots
-    image_stats = plot_image_quality(images)
-    text_stats = plot_text_quality(texts)
-    audio_stats = plot_audio_quality(audio)
-
-    # Keep the original cross-modality charts and coverage calculations here
-    coverage = plot_species_coverage(images, texts, audio)
-    plot_quality_outcomes(images, texts, audio)
-    write_summary(images, texts, audio,
-                  image_stats, text_stats, audio_stats, coverage)
-
-    # Detailed analyses to their appropriate modality
-    completeness = analyze_completeness(coverage)
-    audio_summary, flagged_audio = analyze_audio_warnings(audio)
-    before_after = analyze_before_after(images, texts, audio)
-    text_changes = analyze_text_changes(texts)
-
-    # Produce one Markdown report
-    write_final_report(completeness, audio_summary, flagged_audio,
-                       before_after, text_changes)
-
-    print("\nQuality analysis completed.")
-    print("Markdown report:", REPORT_DIR / "final_quality_report.md")
-    print("Plots folder:", PLOT_DIR)
+    logger.info(
+        "Combined report: %s",
+        report
+    )
 
 
 if __name__ == "__main__":
+
     main()

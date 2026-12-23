@@ -1,0 +1,7 @@
+{
+    "augmentation_version": "a1",
+    "horizontal_flip": true,
+    "brightness_adjustment": true,
+    "brightness_factors": [0.95, 1.05],
+    "max_new_clipped_fraction": 0.005
+}

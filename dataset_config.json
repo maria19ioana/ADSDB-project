@@ -1,0 +1,12 @@
+{
+    "dataset_version": "v1",
+    "hf_repo": "KAKIZHOU/CUB-200",
+    "hf_revision": "f7f62a1ac428922258f1d0d43d89736df55bda06",
+    "species_start": 1,
+    "species_end": 50,
+    "images_per_species": 40,
+    "random_seed": 42,
+    "train_ratio": 0.70,
+    "validation_ratio": 0.15,
+    "test_ratio": 0.15
+}

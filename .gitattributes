@@ -1,0 +1,2 @@
+# Preserve the exact bytes of manual review decisions.
+quality_reports/v1/**/review_decisions.csv -text

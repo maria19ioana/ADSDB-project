@@ -8,6 +8,12 @@
 __pycache__/
 *.pyc
 
+# Local execution logs
+logs/
+
+# Generated training dataset packages
+dataset_exports/
+
 # Local data and databases
 hf_downloads/
 exploitation_chroma/

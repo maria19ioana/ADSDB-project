@@ -1,236 +1,218 @@
+"""Clean captions conservatively without changing their meaning."""
 
-import csv
-import hashlib
-import re
 import unicodedata
-from collections import Counter
-from pathlib import Path
+from collections import defaultdict
 
-from trusted_zone import (
-    s3,
-    SOURCE_BUCKET,
-    TARGET_BUCKET,
-    ensure_bucket,
-    list_files,
-    species_from_key,
-    exists
-)
-
-PREFIX = "huggingface_cub200/text/"
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
-REPORT_DIR = PROJECT_ROOT / "quality_reports"
-REPORT_DIR.mkdir(parents=True, exist_ok=True)
-
-REPORT_FILE = REPORT_DIR / "text_quality.csv"
-
-MIN_WORDS = 5
+from trusted_zone.trusted_zone import run_trust
 
 
-def clean_text(text):
-    """Apply conservative, model-independent text cleaning"""
-
-    # normalize line endings
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-
-    # normalize unicode to NFC form
-    text = unicodedata.normalize("NFC", text)
-
-    # remove control characters except for newlines and tabs
-    text = "".join(
-        char for char in text
-        if char in ("\n", "\t")
-        or unicodedata.category(char) != "Cc"
-    )
-
-    # replace runs of whitespace with a single space
-    text = re.sub(r"[^\S\n]+", " ", text)
-
-    # remove whitespaces from each line
-    lines = [line.strip() for line in text.split("\n")]
-    text = "\n".join(lines)
-
-    # check for multiple consecutive newlines and replace with two newlines
-    text = re.sub(r"\n{3,}", "\n\n", text)
-
-    return text.strip()
+# Flag very short captions without automatically excluding them.
+MIN_WORDS_WARNING = 3
 
 
-def inspect_text(key):
-    """Download, decode, and clean a text file."""
+def caption_lines(text):
+    """Return individual caption lines."""
 
-    response = s3.get_object(
-        Bucket=SOURCE_BUCKET,
-        Key=key
-    )
-    raw = response["Body"].read()
+    if not text:
+        return []
 
-    original = raw.decode("utf-8-sig", errors="strict")
-    cleaned = clean_text(original)
+    # A final newline does not represent an additional empty caption.
+    if text.endswith("\n"):
+        text = text[:-1]
 
-    original_words = len(original.split())
-    cleaned_words = len(cleaned.split())
+    return text.split("\n")
+
+
+def text_metrics(text):
+    """Calculate descriptive metrics for the text."""
+
+    lines = caption_lines(text)
+
+    nonempty = [
+        line for line in lines
+        if line.strip()
+    ]
 
     return {
-        "original": original,
-        "cleaned": cleaned,
-        "original_chars": len(original),
-        "cleaned_chars": len(cleaned),
-        "original_words": original_words,
-        "cleaned_words": cleaned_words,
-        "changed": original != cleaned
+        "size_bytes": len(text.encode("utf-8")),
+        "characters": len(text),
+        "words": len(text.split()),
+        "lines": len(lines),
+        "nonempty_lines": len(nonempty),
+        "blank_lines": len(lines) - len(nonempty),
+
+        # Calculate the average number of words per nonempty caption.
+        "mean_words_per_caption": round(
+            sum(
+                len(line.split())
+                for line in nonempty
+            ) / len(nonempty),
+            4
+        ) if nonempty else 0
     }
 
 
-def main():
-    ensure_bucket()
+def inspect_text(raw):
+    """Validate a text file and clean its individual captions."""
 
-    counts = Counter()
-    rows = []
+    before = {
+        "size_bytes": len(raw)
+    }
 
-    # deduplication check
-    seen_hashes = {}
+    try:
 
-    keys = sorted(
-        key for key in list_files(PREFIX)
-        if key.lower().endswith(".txt")
-    )
+        # Decode the canonical UTF-8 text.
+        text = raw.decode("utf-8")
 
-    for key in keys:
-        species = species_from_key(key)
+        # Measure the original text before cleaning.
+        before = text_metrics(text)
 
-        row = {
-            "key": key,
-            "species": species,
-            "status": "",
-            "reason": "",
-            "original_chars": "",
-            "cleaned_chars": "",
-            "original_words": "",
-            "cleaned_words": "",
-            "changed": "",
-            "short_text": ""
+        # Verify the canonical format.
+        if text.startswith("\ufeff") or "\r" in text:
+
+            raise ValueError(
+                "Expected canonical UTF-8 text with LF endings"
+            )
+
+        # Reject unexpected control characters.
+        # Newlines and tabs are allowed.
+        if any(
+            unicodedata.category(char) == "Cc"
+            and char not in ("\n", "\t")
+            for char in text
+        ):
+            raise ValueError("Unexpected control character")
+
+    except (UnicodeError, ValueError) as error:
+
+        return {
+            "output": None,
+            "before": before,
+            "after": None,
+            "flags": [],
+            "reason": str(error)
         }
 
-        try:
-            info = inspect_text(key)
+    cleaned = []
+    seen = set()
 
-            for field in (
-                "original_chars",
-                "cleaned_chars",
-                "original_words",
-                "cleaned_words",
-                "changed"
-            ):
-                row[field] = info[field]
+    removed_blank = 0
+    removed_duplicate = 0
+    removed_nontext = 0
+    trimmed = 0
 
-            cleaned = info["cleaned"]
+    # Process each description independently.
+    for original in caption_lines(text):
 
-            if not cleaned:
-                row["status"] = "excluded"
-                row["reason"] = "Empty after cleaning"
-                counts["empty"] += 1
+        # Remove unnecessary whitespace without changing
+        # capitalization, spelling or punctuation.
+        line = " ".join(original.split())
 
-            else:
-                digest = hashlib.sha256(
-                    cleaned.encode("utf-8")
-                ).hexdigest()
+        # Remove empty caption lines.
+        if not line:
 
-                duplicate_id = (species, digest)
+            removed_blank += 1
+            continue
 
-                if duplicate_id in seen_hashes:
-                    row["status"] = "excluded"
-                    row["reason"] = (
-                        "Duplicate of "
-                        + seen_hashes[duplicate_id]
-                    )
-                    counts["duplicates"] += 1
+        # Remove lines that contain no alphabetic characters.
+        if not any(char.isalpha() for char in line):
 
-                else:
-                    seen_hashes[duplicate_id] = key
+            removed_nontext += 1
+            continue
 
-                    row["short_text"] = (
-                        info["cleaned_words"] < MIN_WORDS
-                    )
+        # Remove repeated captions within the same file.
+        if line in seen:
 
-                    if row["short_text"]:
-                        counts["short"] += 1
+            removed_duplicate += 1
+            continue
 
-                    # keep clean text in Trusted Zone
-                    if exists(key):
-                        row["status"] = "already_trusted"
-                        counts["skipped"] += 1
-                    else:
-                        s3.put_object(
-                            Bucket=TARGET_BUCKET,
-                            Key=key,
-                            Body=cleaned.encode("utf-8"),
-                            ContentType="text/plain; charset=utf-8",
-                            Metadata={"original-key": key}
-                        )
+        # Count captions whose whitespace was normalized.
+        if line != original:
 
-                        row["status"] = (
-                            "cleaned" if info["changed"] else "trusted"
-                        )
+            trimmed += 1
 
-                        counts["accepted"] += 1
+        # Keep the useful caption.
+        cleaned.append(line)
+        seen.add(line)
 
-                        if info["changed"]:
-                            counts["cleaned"] += 1
+    # Record exactly what the cleaning process removed.
+    details = {
+        "blank_lines_removed": removed_blank,
+        "duplicate_captions_removed": removed_duplicate,
+        "nontext_lines_removed": removed_nontext,
+        "whitespace_lines_normalized": trimmed
+    }
 
-            print(row["status"].upper(), key)
+    # Exclude files that contain no useful descriptions.
+    if not cleaned:
 
-        except UnicodeDecodeError as error:
-            row["status"] = "excluded"
-            row["reason"] = f"Invalid UTF-8: {error}"
-            counts["invalid"] += 1
-            print("INVALID TEXT:", key, error)
+        return {
+            "output": None,
+            "before": before,
+            "after": None,
+            "flags": [],
+            "reason": "No usable captions",
+            **details
+        }
 
-        except Exception as error:
-            row["status"] = "error"
-            row["reason"] = str(error)
-            counts["errors"] += 1
-            print("ERROR:", key, error)
+    # Reconstruct the text while preserving caption boundaries.
+    clean_text = "\n".join(cleaned)
 
-        rows.append(row)
+    # Preserve the final newline if it originally existed.
+    # Avoid recording meaningless one-character changes.
+    if text.endswith("\n"):
+        clean_text += "\n"
 
-    fields = [
-        "key",
-        "species",
-        "status",
-        "reason",
-        "original_chars",
-        "cleaned_chars",
-        "original_words",
-        "cleaned_words",
-        "changed",
-        "short_text"
-    ]
+    flags = []
 
-    with open(
-        REPORT_FILE,
-        "w",
-        newline="",
-        encoding="utf-8"
-    ) as file:
-        writer = csv.DictWriter(
-            file,
-            fieldnames=fields
-        )
-        writer.writeheader()
-        writer.writerows(rows)
+    # Flag short captions but preserve potentially useful information.
+    if any(
+        len(line.split()) < MIN_WORDS_WARNING
+        for line in cleaned
+    ):
+        flags.append("short_caption")
 
-    print("Total inspected:", len(rows))
-    print("Accepted:", counts["accepted"])
-    print("Cleaned:", counts["cleaned"])
-    print("Empty excluded:", counts["empty"])
-    print("Duplicates excluded:", counts["duplicates"])
-    print("Invalid UTF-8:", counts["invalid"])
-    print("Processing errors:", counts["errors"])
-    print("Short texts flagged:", counts["short"])
-    print("Already trusted:", counts["skipped"])
-    print("Report:", REPORT_FILE)
+    # Return the cleaned content and comparable quality metrics.
+    return {
+        "output": clean_text.encode("utf-8"),
+        "before": before,
+        "after": text_metrics(clean_text),
+        "flags": flags,
+        "reason": "",
+        **details
+    }
+
+
+def flag_duplicate_text_files(rows):
+    """Identify identical cleaned text files across different images."""
+
+    groups = defaultdict(list)
+
+    for row in rows:
+
+        if row["status"] == "trusted":
+
+            groups[row["trusted_sha256"]].append(row)
+
+    for group in groups.values():
+
+        if len(group) > 1:
+
+            # Identical descriptions may legitimately describe
+            # different photographs of similar birds.
+            # Flag the files instead of removing them.
+            for row in group:
+
+                row["flags"].append(
+                    "identical_description_file"
+                )
 
 
 if __name__ == "__main__":
-    main()
+
+    run_trust(
+        "text",
+        "text/plain; charset=utf-8",
+        inspect_text,
+        flag_duplicate_text_files
+    )

@@ -1,0 +1,39 @@
+name: adsdb-part2
+
+services:
+  minio:
+    # Build our own MinIO Docker image
+    image: adsdb-minio:2025-10-15
+
+    build:
+      context: ./docker/minio
+      dockerfile: Dockerfile
+
+    command: server /data --console-address ":9001"
+
+    # MinIO API and web console
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+
+    # Read credentials from the .env file
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?Set MINIO_ACCESS_KEY in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY in .env}
+
+    # Persist Part 2 data independently of Part 1
+    volumes:
+      - minio_part2_data:/data
+
+    restart: unless-stopped
+
+    # Check whether the MinIO server is responding
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  minio_part2_data:

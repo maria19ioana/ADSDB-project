@@ -1,0 +1,318 @@
+﻿caption,train,validation,test
+a big bird with black feathers and orange markings around the eyes.,1,1,0
+a dark black bird with a black pointed beak.,2,1,1
+"a large bird with a long, black beak.",1,1,0
+a medium sized bird that has a shiny coat with a medium sized bill,1,1,0
+a medium sized bird with a small bill and a red crown,0,1,1
+"a medium sized bird with a small bill, and black wings",1,1,0
+"a medium sized bird with a yellow breast, and a bill that curves downwards",1,1,0
+"a medium sized bird with black wings, and a flat bill",1,0,1
+a small black bird with a black beak and feet.,1,0,1
+"bird has black body feathers, black breast feather, and black beak",5,0,1
+"bird has black body feathers, black breast feather, and triangle beak",1,0,1
+"bird has black body feathers, black breast feathers and black beak",1,1,0
+"bird has brown body feathers, brown breast feathers, and brown beak",6,0,1
+"bird has brown body feathers, white breast feathers and black beak",1,1,1
+"the bird has a black belly with black wings, tail and head.",0,1,1
+the bird has a black bill and a black eyering that is small.,1,0,1
+"the bird has a black bill, black eyering and black thighs.",1,0,1
+the bird has a curved black bill and a black back.,1,0,1
+the bird has a red crown and a black bill that is small.,1,1,0
+the bird has a red crown and a small red bill.,1,0,1
+the bird is black with a long black tail feather.,1,1,0
+"the bird is small with a pointed bill, and the belly is black.",2,1,0
+"the bird is small with a pointed bill, and the belly is yellow.",1,1,1
+"the bird is small with a pointed bill, and the wings are brown.",0,1,1
+the is colorful bird has a medium length beak with long legs,1,0,1
+this bird has a black crown as well as a orange bill,2,0,2
+this bird has a black crown as well as a orange eyering,2,1,0
+"this bird has a black crown, a black bill, and black feet",1,0,1
+"this bird has a black crown, black primaries, and a black belly.",20,1,4
+"this bird has a black crown, black primaries, and a blue belly.",1,1,0
+"this bird has a black crown, blue primaries, and a black belly.",1,1,0
+"this bird has a black pointed bill, with a white breast.",1,1,0
+this bird has a blue crown as well as a brown breast,1,0,1
+this bird has a blue crown with green coverts and red belly.,0,1,1
+this bird has a brown crown as well as a white belly,5,2,2
+"this bird has a brown crown, brown primaries, and a brown belly.",11,1,1
+"this bird has a brown crown, brown primaries, and a brown throat.",3,3,1
+"this bird has a brown crown, brown primaries, and a white belly.",7,1,2
+"this bird has a brown crown, brown primaries, and a yellow belly.",2,1,0
+"this bird has a grey crown, brown primaries, and a brown belly.",4,0,1
+"this bird has a grey crown, grey primaries, and a grey belly.",1,0,1
+"this bird has a grey crown, grey primaries, and a white belly.",2,0,1
+"this bird has a grey crown, grey primaries, and a yellow belly.",1,1,0
+this bird has a jet black crown as well as a black belly,0,1,1
+this bird has a long neck with a long black bill,1,1,0
+"this bird has a pointed black bill, with a black back.",1,1,1
+"this bird has a red crown, brown primaries, and a red belly.",1,1,0
+"this bird has a red crown, red primaries, and a red belly.",3,0,2
+this bird has a speckled belly and breast with a blunt orange bill.,0,1,1
+this bird has a speckled belly and breast with a long pointy bill.,1,2,0
+this bird has a speckled belly and breast with a short orange bill.,2,1,0
+this bird has a speckled belly and breast with a short pointy bill.,38,11,11
+this bird has a white belly and breast with a short pointy bill.,2,1,0
+"this bird has a white belly and breast, black neck and crown, and short pointy bill.",1,1,0
+"this bird has a white belly, a black and yellow wing and a red face.",1,0,1
+"this bird has a white crown, grey primaries, and a white belly.",1,0,2
+this bird has feathers that are black and has a long bill,3,1,0
+this bird has feathers that are black and has a white belly,2,1,2
+this bird has feathers that are black and has an orange belly,1,0,1
+this bird has feathers that are brown and has a long bill,0,1,1
+this bird has wings that are black and has a big bill,3,0,1
+this bird has wings that are black and has a black bill,14,2,1
+this bird has wings that are black and has a blue body,3,0,3
+this bird has wings that are black and has a blue head,4,1,1
+this bird has wings that are black and has a brown belly,4,0,1
+this bird has wings that are black and has a brown body,2,0,2
+this bird has wings that are black and has a flat bill,2,1,0
+this bird has wings that are black and has a green belly,2,0,2
+this bird has wings that are black and has a grey belly,5,2,1
+this bird has wings that are black and has a grey bill,1,1,0
+this bird has wings that are black and has a long bill,36,8,6
+this bird has wings that are black and has a long black bill,1,1,0
+this bird has wings that are black and has a long neck,25,3,3
+this bird has wings that are black and has a long yellow bill,2,1,0
+this bird has wings that are black and has a red and yellow patch,8,2,0
+this bird has wings that are black and has a red belly,13,0,5
+this bird has wings that are black and has a red chest,3,2,1
+this bird has wings that are black and has a red face,5,0,1
+this bird has wings that are black and has a rotund body,1,0,1
+this bird has wings that are black and has a short bill,17,3,3
+this bird has wings that are black and has a spotted belly,5,0,2
+this bird has wings that are black and has a thick bill,66,15,14
+this bird has wings that are black and has a thin bill,5,2,0
+this bird has wings that are black and has a white belly,70,27,17
+this bird has wings that are black and has a white bill,6,0,1
+this bird has wings that are black and has a white body,5,0,3
+this bird has wings that are black and has a white chest,8,1,1
+this bird has wings that are black and has a white crown,6,2,0
+this bird has wings that are black and has a yellow belly,33,8,7
+this bird has wings that are black and has a yellow bill,14,1,2
+this bird has wings that are black and has a yellow body,9,3,2
+this bird has wings that are black and has a yellow chest,12,7,1
+this bird has wings that are black and has a yellow crown,5,1,0
+this bird has wings that are black and has a yellow head,3,2,0
+this bird has wings that are black and has an orange and yellow patch,2,1,1
+this bird has wings that are black and has an orange belly,5,0,1
+this bird has wings that are black and has an orange bill,29,6,6
+this bird has wings that are black and has an orange face,1,1,0
+this bird has wings that are black and has orange eyes,6,6,5
+this bird has wings that are black and has red eyes,20,5,2
+this bird has wings that are black and has skinny black legs,1,0,1
+this bird has wings that are black and has white eyes,4,3,2
+this bird has wings that are black and has yellow eyes,6,2,0
+this bird has wings that are black and white and has a grey body,1,0,1
+this bird has wings that are black and white and has a long bill,0,1,1
+this bird has wings that are black and white and has a small bill,2,0,1
+this bird has wings that are black and white and has a thin bill,1,1,0
+this bird has wings that are black and yellow and has a brown chest,1,1,0
+this bird has wings that are black and yellow and has a red face,1,1,2
+this bird has wings that are black and yellow and has a white belly,5,0,2
+this bird has wings that are black and yellow and has an orange bill,1,1,0
+this bird has wings that are black with a long beak,3,0,2
+this bird has wings that are black with a white belly,2,3,0
+this bird has wings that are black with a yellow belly,3,1,0
+this bird has wings that are blue and has a black bill,1,1,0
+this bird has wings that are blue and has a long bill,3,1,1
+this bird has wings that are blue and has a short bill,2,1,0
+this bird has wings that are blue and has a white belly,5,2,0
+this bird has wings that are brown and has a big bill,1,1,1
+this bird has wings that are brown and has a black bill,11,2,3
+this bird has wings that are brown and has a grey crown,1,1,1
+this bird has wings that are brown and has a large yellow bill,1,0,1
+this bird has wings that are brown and has a long bill,20,2,2
+this bird has wings that are brown and has a long black bill,4,1,0
+this bird has wings that are brown and has a long neck,5,0,1
+this bird has wings that are brown and has a long tail,1,0,1
+this bird has wings that are brown and has a red belly,6,1,0
+this bird has wings that are brown and has a red crown,3,0,1
+this bird has wings that are brown and has a short bill,21,5,5
+this bird has wings that are brown and has a small bill,2,1,0
+this bird has wings that are brown and has a thick bill,3,1,1
+this bird has wings that are brown and has a white belly,58,16,20
+this bird has wings that are brown and has a white bill,1,1,1
+this bird has wings that are brown and has a white body,5,0,1
+this bird has wings that are brown and has a yellow belly,19,2,7
+this bird has wings that are brown and has a yellow bill,9,2,4
+this bird has wings that are brown and has a yellow chest,1,1,0
+this bird has wings that are brown and has an orange bill,9,1,3
+this bird has wings that are brown and has orange eyes,2,1,0
+this bird has wings that are brown and has red eyes,2,2,0
+this bird has wings that are brown with a yellow body,1,0,1
+this bird has wings that are gray and has a black bill,1,0,1
+this bird has wings that are gray and has a white belly,3,1,3
+this bird has wings that are green and has a red belly and blue head,6,0,2
+this bird has wings that are green and has a red body,1,1,0
+this bird has wings that are green and has a spotted belly,3,1,1
+this bird has wings that are green and has a white belly,2,0,1
+this bird has wings that are green and has a yellow belly,6,1,2
+this bird has wings that are grey and has a black bill,9,1,3
+this bird has wings that are grey and has a long bill,3,1,1
+this bird has wings that are grey and has a small bill,1,1,0
+this bird has wings that are grey and has a thin bill,1,0,1
+this bird has wings that are grey and has a white belly,34,2,12
+this bird has wings that are grey and has a white bill,3,0,1
+this bird has wings that are grey and has a white body,1,0,1
+this bird has wings that are grey and has a yellow belly,6,1,5
+this bird has wings that are grey and has a yellow bill,5,2,0
+this bird has wings that are grey and has an orange bill,1,2,0
+this bird has wings that are grey and has red eyes,1,0,1
+this bird has wings that are red and has an orange bill,10,1,1
+"this bird is all black and has a long, pointy beak.",46,11,7
+this bird is all black and has a very short beak.,25,5,5
+this bird is all black.,3,1,0
+"this bird is black and blue in color, with a black beak.",2,0,2
+"this bird is black and red in color with a sharp black beak, and black eye rings.",1,0,1
+"this bird is black and red in color, with a black beak.",3,1,0
+"this bird is black and white in color with a curved beak, and black eye rings.",1,1,0
+"this bird is black and white in color, with a black beak.",4,1,0
+"this bird is black and white in color, with a bright orange beak.",1,1,0
+"this bird is black and yellow in color with a black beak, and black eye rings.",1,1,0
+"this bird is black and yellow in color, with a black beak.",2,0,1
+"this bird is black and yellow in color, with a sharp black beak.",2,0,1
+this bird is black in color with a black beak and black eye rings.,4,2,1
+"this bird is black in color with a black beak, and black eye rings.",26,4,5
+"this bird is black in color with a curved black beak, and black eye rings.",3,0,1
+"this bird is black in color with a orange beak, and black eye rings.",2,0,1
+"this bird is black in color, and has a black beak.",5,2,0
+"this bird is black in color, with a black beak.",13,3,3
+"this bird is black in color, with a long curved beak.",2,1,0
+"this bird is black with a long neck and has a long, pointy beak.",6,2,1
+this bird is black with a long tail and has a very short beak.,3,1,0
+"this bird is black with blue and has a long, pointy beak.",6,2,2
+"this bird is black with brown and has a long, pointy beak.",8,3,0
+this bird is black with brown and has a very short beak.,3,1,0
+"this bird is black with green and has a long, pointy beak.",5,1,2
+this bird is black with grey and has a very short beak.,7,2,3
+this bird is black with orange and has a very short beak.,1,1,1
+"this bird is black with red and has a long, pointy beak.",17,3,2
+this bird is black with red and has a very short beak.,7,2,3
+this bird is black with red on its wing and has a very short beak.,1,1,0
+"this bird is black with white and has a long, pointy beak.",38,6,7
+this bird is black with white and has a very short beak.,41,9,9
+this bird is black with yellow and has a very short beak.,1,1,0
+"this bird is blue with black and has a long, pointy beak.",4,1,1
+this bird is blue with black and has a very short beak.,13,1,1
+this bird is blue with green and red and has a very short beak.,1,0,1
+"this bird is brown and black and has a long, pointy beak.",1,0,1
+"this bird is brown and black in color, and has a flat beak.",1,2,0
+"this bird is brown and white in color, and has a brown beak.",1,1,0
+"this bird is brown and white in color, with a brown beak.",3,0,1
+"this bird is brown in color, and has a black beak.",1,1,0
+"this bird is brown in color, and has a long curved beak.",1,1,0
+"this bird is brown in color, with a large curved beak.",0,1,2
+"this bird is brown with black and has a long, pointy beak.",8,4,6
+this bird is brown with black and has a very short beak.,6,1,4
+"this bird is brown with black on its wings and has a long, pointy beak.",1,0,1
+this bird is brown with blue and has a very short beak.,0,1,1
+this bird is brown with green and has a very short beak.,0,1,1
+this bird is brown with grey and has a very short beak.,2,2,1
+"this bird is brown with white and has a long, pointy beak.",40,6,16
+this bird is brown with white and has a very short beak.,34,3,8
+"this bird is brown with white on its chest and has a long, pointy beak.",7,2,2
+this bird is brown with white on its chest and has a very short beak.,9,0,1
+this bird is brown with white on its head and has a very short beak.,4,0,1
+"this bird is brown with white on its stomach and has a long, pointy beak.",2,1,0
+this bird is brown with white on its stomach and has a very short beak.,2,3,3
+this bird is brown with white spots and has a very short beak.,2,0,1
+"this bird is brown with yellow and has a long, pointy beak.",2,0,1
+this bird is brown with yellow and has a very short beak.,2,2,0
+"this bird is completely black and has a long, pointy beak.",2,0,1
+this bird is completely black and has a very short beak.,2,0,1
+this bird is completely black with a long blunt bill.,2,1,0
+this bird is completely black with a long pointy bill.,1,0,1
+this bird is completely black with a short pointy bill.,2,2,1
+this bird is completely black with a thick pointy bill.,1,0,1
+this bird is completely black with the exception of red and yellow on its coverts.,1,0,1
+"this bird is completely black, including its eyes and beak.",3,1,1
+"this bird is gray in color, with a large curved beak.",0,1,1
+"this bird is green and white in color, and has a light colored beak.",1,0,1
+"this bird is green with black and has a long, pointy beak.",2,0,1
+this bird is green with black and has a very short beak.,5,1,3
+"this bird is grey with black and has a long, pointy beak.",10,4,6
+"this bird is grey with long wings and has a long, pointy beak.",1,1,0
+"this bird is grey with white and has a long, pointy beak.",13,5,5
+this bird is grey with white and has a very short beak.,8,2,1
+this bird is grey with white on its chest and has a very short beak.,1,1,1
+"this bird is red with black and has a long, pointy beak.",5,1,0
+this bird is red with black and has a very short beak.,16,3,5
+this bird is red with black on its tail and has a very short beak.,1,0,1
+this bird is red with blue and has a very short beak.,3,0,1
+this bird is red with brown and has a very short beak.,2,1,1
+this bird is red with brown on its wings and has a very short beak.,1,0,1
+"this bird is red with white and has a long, pointy beak.",1,0,1
+this bird is red with white and has a very short beak.,3,1,0
+"this bird is white and black in color, with a black beak and a white eye ring.",2,0,1
+"this bird is white and black in color, with a black beak.",1,4,0
+"this bird is white and black in color, with a bright orange beak.",1,0,1
+"this bird is white and black in color, with a large white beak.",1,1,0
+"this bird is white and brown in color, with a brown beak.",1,1,0
+"this bird is white and brown in color, with a curved black beak.",0,1,1
+"this bird is white and brown in color, with a pointy beak.",1,1,0
+"this bird is white and gray in color, and has a curved beak.",0,1,1
+"this bird is white with black and has a long, pointy beak.",14,2,1
+this bird is white with black and has a very short beak.,12,3,1
+"this bird is white with brown and has a long, pointy beak.",7,2,2
+this bird is white with brown and has a very short beak.,5,2,1
+"this bird is white with grey and has a long, pointy beak.",9,0,2
+this bird is white with grey and has a very short beak.,4,0,1
+"this bird is white with grey on its wings and has a long, pointy beak.",1,1,1
+"this bird is yellow with black and has a long, pointy beak.",4,1,1
+this bird is yellow with black and has a very short beak.,14,2,2
+this bird is yellow with black on its wings and has a very short beak.,2,1,0
+"this bird is yellow with brown and has a long, pointy beak.",1,1,0
+this bird is yellow with brown and has a very short beak.,1,2,2
+this bird is yellow with grey and has a very short beak.,1,0,1
+"this bird is yellow with white and has a long, pointy beak.",2,0,1
+"this colorful bird has a white belly and breast, brown wings, the bill is short and pointed, and black tarsus and feet.",1,1,0
+"this is a bird with a red belly, green wing and a blue head.",1,0,1
+"this is a bird with a white belly, black back and an orange beak.",1,0,1
+this is a black and brown spotted bird with a small beak.,0,1,1
+this is a black bird with a white spotted belly and a white eye.,1,0,1
+this is a black bird with a yellow head and breast.,4,1,0
+this is a black bird with black feet and a pointy black beak.,2,2,1
+this is a black bird with black feet and a red eye.,1,0,1
+this is a black bird with long wings and a black beak.,1,1,0
+this is a blue bird with a black wing and a white beak.,2,1,0
+this is a brown bird with a grey head and an orange beak.,2,0,1
+"this is a completely black bird, including its eyes and beak.",1,1,0
+this is a grey bird with a white eye and an orange beak.,3,0,1
+this is a grey bird with brown wings and a pointy beak.,1,1,0
+this is a large black bird with a long neck and a long bill.,1,1,0
+this is a large black bird with black feet and a large black beak.,2,1,0
+this is a red bird with a black throat and a red beak.,1,0,1
+this is a small yellow bird with a black wing and a black crown on its head.,1,1,0
+this is a yellow bird with a black wing and a small orange beak.,1,1,0
+this large bird has a white belly and grey wings.,1,0,1
+this large bird has all black feathers.,1,1,0
+this large bird is mostly black with a long neck and long hooked bill.,1,0,1
+this particular bird has a belly that is all black,2,0,1
+this particular bird has a belly that is black and blue,1,0,1
+this particular bird has a belly that is black and brown,3,0,1
+this particular bird has a belly that is black and gray,5,0,1
+this particular bird has a belly that is black and orange cheek patches,1,1,0
+this particular bird has a belly that is black and purple,1,1,0
+this particular bird has a belly that is black and red,1,0,1
+this particular bird has a belly that is black and white,4,2,0
+this particular bird has a belly that is black with a black bill,1,0,2
+this particular bird has a belly that is brown and black,3,1,1
+this particular bird has a belly that is gray and black,6,2,1
+this particular bird has a belly that is gray and black and white,2,1,0
+this particular bird has a belly that is gray and brown,4,2,1
+this particular bird has a belly that is gray and white,7,1,2
+this particular bird has a belly that is red and has black secondaries,1,1,0
+this particular bird has a belly that is red and orange,4,0,1
+this particular bird has a belly that is tan and brown,1,2,0
+this particular bird has a belly that is tan and red,1,0,1
+this particular bird has a belly that is tan and white,3,0,1
+this particular bird has a belly that is white and black,3,1,0
+this particular bird has a belly that is white and brown,4,2,0
+this particular bird has a belly that is white and yellow,3,0,1
+this particular bird has a belly that is white with black patches,1,0,1
+this particular bird has a belly that is white with black spots,4,1,1
+this particular bird has a belly that is white with brown secondaries,1,1,0
+this particular bird has a belly that is white with gray secondaries,0,1,1
+this particular bird has a belly that is yellow and gray,0,1,2
+this particular bird has a belly that is yellow and white,5,0,1
+this particular bird has a white belly and breast with brown secondaries,1,1,0

@@ -1,0 +1,8 @@
+metric,paired_assets,decreased,unchanged,increased,mean_change,median_change
+size_bytes,2000,189,1811,0,-5.866,0.0
+characters,2000,189,1811,0,-5.866,0.0
+words,2000,189,1811,0,-1.238,0.0
+lines,2000,189,1811,0,-0.1035,0.0
+nonempty_lines,2000,189,1811,0,-0.1035,0.0
+blank_lines,2000,0,2000,0,0.0,0.0
+mean_words_per_caption,2000,4,1811,185,0.026895599999999995,0.0

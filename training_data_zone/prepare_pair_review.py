@@ -361,7 +361,12 @@ li {
             encoding="utf-8-sig",
             newline=""
         ) as file:
-            previous = list(csv.DictReader(file))
+            reader = csv.DictReader(file)
+
+            if reader.fieldnames == [f"Column{i}" for i in range(1, 8)]:
+                reader = csv.DictReader(file)
+
+            previous = list(reader)
 
         # Verify that existing decisions belong to this review plan.
         if (

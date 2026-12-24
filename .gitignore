@@ -14,6 +14,13 @@ logs/
 # Generated training dataset packages
 dataset_exports/
 
+# PyCharm settings
+.idea/
+
+# Generated manual review pages and downloaded images
+**/manual_review/images/
+**/manual_review/review.html
+
 # Local data and databases
 hf_downloads/
 exploitation_chroma/

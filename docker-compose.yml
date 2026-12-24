@@ -6,7 +6,7 @@ services:
     image: adsdb-minio:2025-10-15
 
     build:
-      context: ./docker/minio
+      context: ./Docker/Minio
       dockerfile: Dockerfile
 
     command: server /data --console-address ":9001"

@@ -65,24 +65,29 @@ def assert_batch_valid(batch: list[dict], expected_split: str):
 
 def _extract_projected_features(model, outputs, modality: str) -> torch.Tensor:
     if torch.is_tensor(outputs):
-        feats = outputs
-    elif modality == "image" and hasattr(outputs, "image_embeds") and outputs.image_embeds is not None:
-        feats = outputs.image_embeds
-    elif modality == "text" and hasattr(outputs, "text_embeds") and outputs.text_embeds is not None:
-        feats = outputs.text_embeds
-    elif hasattr(outputs, "pooler_output") and outputs.pooler_output is not None:
-        named_modules = dict(model.named_modules())
-        base = (
-            model.get_submodule("base_model.model")
-            if hasattr(model, "get_submodule") and "base_model.model" in named_modules
-            else model
-        )
-        proj_name = "visual_projection" if modality == "image" else "text_projection"
-        proj = getattr(base, proj_name, None)
-        feats = proj(outputs.pooler_output) if proj is not None else outputs.pooler_output
-    else:
+        return outputs
+    if modality == "image" and hasattr(outputs, "image_embeds") and outputs.image_embeds is not None:
+        return outputs.image_embeds
+    if modality == "text" and hasattr(outputs, "text_embeds") and outputs.text_embeds is not None:
+        return outputs.text_embeds
+
+    pooled = getattr(outputs, "pooler_output", None)
+    if pooled is None:
         raise TypeError(f"Unsupported {modality} feature output type: {type(outputs)}")
-    return feats
+
+    named_modules = dict(model.named_modules())
+    base = (
+        model.get_submodule("base_model.model")
+        if hasattr(model, "get_submodule") and "base_model.model" in named_modules
+        else model
+    )
+    proj_name = "visual_projection" if modality == "image" else "text_projection"
+    proj = getattr(base, proj_name, None)
+
+    # In transformers 5.27.1, pooler_output can already be projected (e.g. 512-d).
+    if proj is not None and pooled.shape[-1] == proj.in_features:
+        return proj(pooled)
+    return pooled
 
 
 @torch.no_grad()

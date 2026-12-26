@@ -39,3 +39,6 @@ parrot*.jpg
 
 # System files
 .DS_Store
+# m2
+*.zip
+model_training_zone/runs/

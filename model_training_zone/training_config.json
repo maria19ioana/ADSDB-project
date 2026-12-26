@@ -1,0 +1,26 @@
+{
+  "experiment_defaults": {
+    "seed": 42,
+    "microbatch_size": 16,
+    "grad_accum_steps": 1,
+    "optimizer_updates": 300,
+    "learning_rate": 0.0001,
+    "weight_decay": 0.01,
+    "warmup_fraction": 0.1,
+    "max_grad_norm": 1.0,
+    "precision": "fp16",
+    "val_every_updates": 50
+  },
+  "lora": {
+    "r": 8,
+    "lora_alpha": 16,
+    "lora_dropout": 0.05,
+    "target_suffixes": ["q_proj", "v_proj"],
+    "bias": "none"
+  },
+  "paths": {
+    "drive_archive": "/content/drive/MyDrive/ADSDB/cub200_v1_a1.zip",
+    "local_archive": "/content/cub200_v1_a1.zip",
+    "drive_artifacts_root": "/content/drive/MyDrive/ADSDB_model_artifacts/runs"
+  }
+}

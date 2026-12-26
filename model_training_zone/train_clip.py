@@ -13,11 +13,12 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
+from peft import PeftModel
+from transformers import CLIPModel
 
 from model_training_zone.batch_sampler import GroupAwareBatchSampler, normalize_caption
 from model_training_zone.build_model import load_clip_and_lora
 from model_training_zone.load_dataset import ZipImageReader, build_split_rows, load_verified_dataset
-from transformers import CLIPModel
 
 
 def set_all_seeds(seed: int):
@@ -62,8 +63,37 @@ def assert_batch_valid(batch: list[dict], expected_split: str):
     assert all(r["split"] == expected_split for r in batch), "Split leakage in batch"
 
 
+def _extract_projected_features(model, outputs, modality: str) -> torch.Tensor:
+    if torch.is_tensor(outputs):
+        feats = outputs
+    elif modality == "image" and hasattr(outputs, "image_embeds") and outputs.image_embeds is not None:
+        feats = outputs.image_embeds
+    elif modality == "text" and hasattr(outputs, "text_embeds") and outputs.text_embeds is not None:
+        feats = outputs.text_embeds
+    elif hasattr(outputs, "pooler_output") and outputs.pooler_output is not None:
+        named_modules = dict(model.named_modules())
+        base = (
+            model.get_submodule("base_model.model")
+            if hasattr(model, "get_submodule") and "base_model.model" in named_modules
+            else model
+        )
+        proj_name = "visual_projection" if modality == "image" else "text_projection"
+        proj = getattr(base, proj_name, None)
+        feats = proj(outputs.pooler_output) if proj is not None else outputs.pooler_output
+    else:
+        raise TypeError(f"Unsupported {modality} feature output type: {type(outputs)}")
+    return feats
+
+
 @torch.no_grad()
-def evaluate_retrieval(model, processor, reader: ZipImageReader, groups: list[dict], device: str, batch_size: int = 64):
+def evaluate_retrieval(
+    model,
+    processor,
+    reader: ZipImageReader,
+    groups: list[dict],
+    device: str,
+    batch_size: int = 64,
+):
     model.eval()
     img_ids = [g["pair_id"] for g in groups]
     img_embeds = []
@@ -71,7 +101,8 @@ def evaluate_retrieval(model, processor, reader: ZipImageReader, groups: list[di
         chunk = groups[i : i + batch_size]
         imgs = [reader.read_rgb(g["image_path"]) for g in chunk]
         inputs = processor(images=imgs, return_tensors="pt", padding=True).to(device)
-        feats = model.get_image_features(**inputs)
+        raw_feats = model.get_image_features(**inputs)
+        feats = _extract_projected_features(model, raw_feats, "image")
         feats = F.normalize(feats.float(), dim=-1)
         img_embeds.append(feats.cpu())
     img_matrix = torch.cat(img_embeds, dim=0)
@@ -86,7 +117,8 @@ def evaluate_retrieval(model, processor, reader: ZipImageReader, groups: list[di
     for i in range(0, len(cap_records), batch_size):
         chunk = [c[2] for c in cap_records[i : i + batch_size]]
         inputs = processor(text=chunk, return_tensors="pt", padding=True, truncation=False).to(device)
-        feats = model.get_text_features(**inputs)
+        raw_feats = model.get_text_features(**inputs)
+        feats = _extract_projected_features(model, raw_feats, "text")
         feats = F.normalize(feats.float(), dim=-1)
         txt_embeds.append(feats.cpu())
     txt_matrix = torch.cat(txt_embeds, dim=0)
@@ -198,7 +230,7 @@ def main():
             optimizer = torch.optim.AdamW(
                 trainable_params, lr=exp_cfg["learning_rate"], weight_decay=exp_cfg["weight_decay"]
             )
-            use_amp = (device == "cuda" and exp_cfg["precision"] == "fp16")
+            use_amp = device == "cuda" and exp_cfg["precision"] == "fp16"
             scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
             target_updates = exp_cfg["optimizer_updates"]
@@ -255,7 +287,9 @@ def main():
                             optimizer_steps_done % exp_cfg["val_every_updates"] == 0
                             or optimizer_steps_done == target_updates
                         ):
-                            val_metrics = evaluate_retrieval(model, processor, reader, val_groups, device)
+                            val_metrics = evaluate_retrieval(
+                                model, processor, reader, val_groups, device
+                            )
                             logger.info(
                                 "Step %d/%d | loss=%.4f | val_mean_R@1=%.4f",
                                 optimizer_steps_done,
@@ -263,7 +297,13 @@ def main():
                                 avg_loss,
                                 val_metrics["mean_R@1"],
                             )
-                            curve_rows.append({"step": optimizer_steps_done, "loss": round(avg_loss, 6), **val_metrics})
+                            curve_rows.append(
+                                {
+                                    "step": optimizer_steps_done,
+                                    "loss": round(avg_loss, 6),
+                                    **val_metrics,
+                                }
+                            )
 
                         if optimizer_steps_done >= target_updates:
                             break
@@ -272,16 +312,12 @@ def main():
             adapter_dir.mkdir(parents=True, exist_ok=True)
             model.save_pretrained(adapter_dir)
 
-            # Fresh-reload sanity check
-            reloaded, _, _ = load_clip_and_lora(
-                model_cfg["model_id"], model_cfg["model_revision"], cfg["lora"]
+            # Single fresh-reload sanity check (avoids double-loading base weights)
+            base_reload = CLIPModel.from_pretrained(
+                model_cfg["model_id"], revision=model_cfg["model_revision"]
             )
-            from peft import PeftModel
-            reloaded_adapter = PeftModel.from_pretrained(
-                CLIPModel.from_pretrained(model_cfg["model_id"], revision=model_cfg["model_revision"]),
-                adapter_dir,
-            )
-            del reloaded, reloaded_adapter
+            reloaded_adapter = PeftModel.from_pretrained(base_reload, adapter_dir)
+            del reloaded_adapter, base_reload
             logger.info("Adapter saved and reload-verified at %s", adapter_dir)
     finally:
         reader.close()

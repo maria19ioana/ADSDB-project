@@ -9,6 +9,7 @@
     "warmup_fraction": 0.1,
     "max_grad_norm": 1.0,
     "precision": "fp16",
+    "primary_validation_metric": "mean_R@5",
     "val_every_updates": 50
   },
   "lora": {

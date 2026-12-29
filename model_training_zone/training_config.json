@@ -19,6 +19,13 @@
     "target_suffixes": ["q_proj", "v_proj"],
     "bias": "none"
   },
+  "qlora": {
+    "load_in_4bit": true,
+    "quant_type": "nf4",
+    "use_double_quant": true,
+    "compute_dtype": "float16",
+    "use_gradient_checkpointing": false
+  },
   "paths": {
     "drive_archive": "/content/drive/MyDrive/ADSDB/cub200_v1_a1.zip",
     "local_archive": "/content/cub200_v1_a1.zip",

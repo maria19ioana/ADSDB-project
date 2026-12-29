@@ -9,6 +9,7 @@ import random
 import subprocess
 import time
 from datetime import datetime, timezone
+from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
@@ -21,7 +22,11 @@ from peft import PeftModel
 from transformers import CLIPModel, CLIPProcessor
 
 from model_training_zone.batch_sampler import GroupAwareBatchSampler, normalize_caption
-from model_training_zone.build_model import load_clip_and_lora
+from model_training_zone.build_model import (
+    load_clip_and_lora,
+    load_clip_and_qlora,
+    load_quantized_clip_base,
+)
 from model_training_zone.load_dataset import ZipImageReader, build_split_rows, load_verified_dataset
 
 
@@ -258,7 +263,7 @@ def evaluate_retrieval(
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--experiment", choices=["E0", "E1", "E2", "pilot"], required=True)
+    parser.add_argument("--experiment", choices=["E0", "E1", "E2", "E3", "E4", "pilot"], required=True)
     parser.add_argument("--config", type=Path, default=Path("model_training_zone/training_config.json"))
     parser.add_argument("--archive", type=Path, help="Override local archive path")
     parser.add_argument("--output-root", type=Path, help="Override artifact runs root")
@@ -280,6 +285,8 @@ def main():
     cfg = json.loads(args.config.read_text(encoding="utf-8"))
     exp_cfg = dict(cfg["experiment_defaults"])
     lora_cfg = dict(cfg["lora"])
+    is_qlora = args.experiment in ("E3", "E4")
+    qlora_cfg = dict(cfg["qlora"]) if is_qlora else None
     if args.lora_r is not None:
         lora_cfg["r"] = args.lora_r
         lora_cfg["lora_alpha"] = args.lora_alpha
@@ -312,11 +319,16 @@ def main():
         model, processor, audit = load_pretrained_baseline(
             model_cfg["model_id"], model_cfg["model_revision"]
         )
+    elif is_qlora:
+        model, processor, audit = load_clip_and_qlora(
+            model_cfg["model_id"], model_cfg["model_revision"], lora_cfg, qlora_cfg
+        )
     else:
         model, processor, audit = load_clip_and_lora(
             model_cfg["model_id"], model_cfg["model_revision"], lora_cfg
         )
-    model.to(device)
+    if not is_qlora:
+        model.to(device)
 
     reader = ZipImageReader(archive_path)
     val_groups = dataset["splits"]["validation"]
@@ -372,7 +384,7 @@ def main():
         if args.experiment != "E0":
             subsets = (
                 ["train_original"]
-                if args.experiment in ("E1", "pilot")
+                if args.experiment in ("E1", "E3", "pilot")
                 else ["train_original", "train_derivatives"]
             )
             train_rows = build_split_rows(dataset, subsets)
@@ -512,10 +524,21 @@ def main():
             adapter_started = time.perf_counter()
             # The adapter directory holds the best validation checkpoint, not the last step.
             # Single fresh-reload sanity check (avoids double-loading base weights).
-            base_reload = CLIPModel.from_pretrained(
-                model_cfg["model_id"], revision=model_cfg["model_revision"]
-            )
-            reloaded_adapter = PeftModel.from_pretrained(base_reload, adapter_dir).to(device)
+            if is_qlora:
+                from peft import prepare_model_for_kbit_training
+
+                base_reload = load_quantized_clip_base(
+                    model_cfg["model_id"], model_cfg["model_revision"], qlora_cfg
+                )
+                base_reload = prepare_model_for_kbit_training(
+                    base_reload, use_gradient_checkpointing=qlora_cfg["use_gradient_checkpointing"]
+                )
+                reloaded_adapter = PeftModel.from_pretrained(base_reload, adapter_dir)
+            else:
+                base_reload = CLIPModel.from_pretrained(
+                    model_cfg["model_id"], revision=model_cfg["model_revision"]
+                )
+                reloaded_adapter = PeftModel.from_pretrained(base_reload, adapter_dir).to(device)
             reloaded_metrics = evaluate_retrieval(
                 reloaded_adapter, processor, reader, val_groups, device
             )
@@ -580,9 +603,14 @@ def main():
         "precision": effective_precision,
         "precision_requested": exp_cfg["precision"],
         "precision_scope": (
-            "FP16 autocast applies only to training on CUDA; validation runs without autocast "
-            "and the base weights remain FP32."
+            "FP16 autocast applies only to training on CUDA; validation runs without autocast. "
+            + ("The frozen linear base weights use NF4; other base tensors retain their loaded "
+               "or k-bit-prepared dtype." if is_qlora else "The base weights remain FP32.")
         ),
+        "base_weight_precision": "nf4" if is_qlora else "fp32",
+        "quantized_compute_dtype": qlora_cfg["compute_dtype"] if is_qlora else None,
+        "gradient_checkpointing": qlora_cfg["use_gradient_checkpointing"] if is_qlora else False,
+        "optimizer_type": "torch.optim.AdamW",
         "wall_clock_seconds_including_val": elapsed_s,
         "training_seconds_excluding_validation": round(
             training_loop_seconds_including_validation - periodic_validation_seconds
@@ -650,6 +678,7 @@ def main():
         "augmentation_version": dataset.get("augmentation_version"),
         "model_configuration": model_cfg,
         "lora_config": lora_cfg if args.experiment != "E0" else None,
+        "quantization_config": qlora_cfg,
         "training_config": exp_cfg,
         "comparison_primary_metric": exp_cfg["primary_validation_metric"],
         "checkpoint_selection": (
@@ -679,6 +708,10 @@ def main():
             "transformers": transformers.__version__,
             "tokenizers": tokenizers.__version__,
             "peft": peft.__version__,
+            **({
+                "bitsandbytes": version("bitsandbytes"),
+                "accelerate": version("accelerate"),
+            } if is_qlora else {}),
             "cuda_available": torch.cuda.is_available(),
         },
         "efficiency": efficiency,

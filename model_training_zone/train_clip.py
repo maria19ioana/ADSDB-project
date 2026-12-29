@@ -268,7 +268,8 @@ def main():
     parser.add_argument("--archive", type=Path, help="Override local archive path")
     parser.add_argument("--output-root", type=Path, help="Override artifact runs root")
     parser.add_argument("--expected-sha256", type=str, default="")
-    parser.add_argument("--updates", type=int, help="Override optimizer updates (e.g. 15 for pilot)")
+    parser.add_argument("--updates", type=int, help="Effective optimizer updates; each run starts from the pretrained base")
+    parser.add_argument("--seed", type=int, help="Override the training seed; validation caption selection stays fixed")
     parser.add_argument("--lora-r", type=int, help="Override LoRA rank (requires --lora-alpha)")
     parser.add_argument("--lora-alpha", type=int, help="Override LoRA alpha (requires --lora-r)")
     parser.add_argument("--run-id", type=str, default="run001")
@@ -280,6 +281,12 @@ def main():
         parser.error("LoRA rank and alpha must be positive")
     if args.experiment == "E0" and args.lora_r is not None:
         parser.error("E0 is an unadapted baseline and has no LoRA rank")
+    if args.updates is not None and args.updates <= 0:
+        parser.error("--updates must be positive")
+    if args.experiment == "E0" and args.updates is not None:
+        parser.error("E0 is an unadapted baseline and has no optimizer updates")
+    if args.seed is not None and args.seed < 0:
+        parser.error("--seed must be non-negative")
 
     repo_root = Path(__file__).resolve().parent.parent
     cfg = json.loads(args.config.read_text(encoding="utf-8"))
@@ -292,10 +299,13 @@ def main():
         lora_cfg["lora_alpha"] = args.lora_alpha
     if args.updates is not None:
         exp_cfg["optimizer_updates"] = args.updates
+    if args.seed is not None:
+        exp_cfg["seed"] = args.seed
     if args.experiment == "E0":
         exp_cfg["optimizer_updates"] = 0
 
     seed = exp_cfg["seed"]
+    validation_seed = exp_cfg["validation_seed"]
     set_all_seeds(seed)
 
     archive_path = args.archive or Path(cfg["paths"]["local_archive"])
@@ -333,7 +343,7 @@ def main():
     reader = ZipImageReader(archive_path)
     val_groups = dataset["splits"]["validation"]
     fixed_val_batches = build_fixed_validation_batches(
-        dataset, batch_size=exp_cfg["microbatch_size"], seed=seed
+        dataset, batch_size=exp_cfg["microbatch_size"], seed=validation_seed
     )
     val_batch_ids = [[row["caption_id"] for row in batch] for batch in fixed_val_batches]
     curve_rows = []
@@ -695,7 +705,7 @@ def main():
             "caption_selection": "one seeded caption per validation image",
             "batch_sampler": "group-aware, fixed batches, no singleton batches",
             "batch_size": exp_cfg["microbatch_size"],
-            "seed": seed,
+            "seed": validation_seed,
             "pairs_used": sum(len(batch) for batch in fixed_val_batches),
             "batches": len(fixed_val_batches),
             "caption_batch_ids_sha256": hashlib.sha256(

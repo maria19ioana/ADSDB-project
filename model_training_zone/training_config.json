@@ -1,6 +1,7 @@
 {
   "experiment_defaults": {
     "seed": 42,
+    "validation_seed": 42,
     "microbatch_size": 16,
     "grad_accum_steps": 1,
     "optimizer_updates": 300,

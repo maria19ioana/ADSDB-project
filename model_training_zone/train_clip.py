@@ -12,8 +12,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+import peft
 import torch
 import torch.nn.functional as F
+import tokenizers
+import transformers
 from peft import PeftModel
 from transformers import CLIPModel, CLIPProcessor
 
@@ -167,19 +170,9 @@ def _extract_projected_features(model, outputs, modality: str) -> torch.Tensor:
     pooled = getattr(outputs, "pooler_output", None)
     if pooled is None:
         raise TypeError(f"Unsupported {modality} feature output type: {type(outputs)}")
-
-    named_modules = dict(model.named_modules())
-    base = (
-        model.get_submodule("base_model.model")
-        if hasattr(model, "get_submodule") and "base_model.model" in named_modules
-        else model
-    )
-    proj_name = "visual_projection" if modality == "image" else "text_projection"
-    proj = getattr(base, proj_name, None)
-
-    # In transformers 5.27.1, pooler_output can already be projected (e.g. 512-d).
-    if proj is not None and pooled.shape[-1] == proj.in_features:
-        return proj(pooled)
+    # Transformers 5 returns the already projected embedding in pooler_output.
+    # CLIP ViT-B/16 has a square text projection (512 -> 512), so dimensions
+    # cannot tell whether applying text_projection again would be correct.
     return pooled
 
 
@@ -683,6 +676,9 @@ def main():
         "env": {
             "python": os.sys.version.split()[0],
             "torch": torch.__version__,
+            "transformers": transformers.__version__,
+            "tokenizers": tokenizers.__version__,
+            "peft": peft.__version__,
             "cuda_available": torch.cuda.is_available(),
         },
         "efficiency": efficiency,
